@@ -5,7 +5,8 @@ MIT License, Copyright (c) 2026 Codify). The built-ins in ``arena/builtin_skills
 are adapted from Codify's ``engine/builtin_skills/`` for Arena's tool names
 (engineering-principles and plain-prose are unchanged). reverse-engineer is adapted from
 leanrea (https://github.com/aicodeking/leanrea, MIT) for Linux and Arena's tools; motion-video
-follows the method of OpenMotion (https://github.com/nexu-io/openmotion, Apache-2.0). A skill is a name, a one-line
+follows the method of OpenMotion (https://github.com/nexu-io/openmotion, Apache-2.0); code-graph
+follows the workflow principles of Ix (https://github.com/ix-infrastructure/Ix, Apache-2.0). A skill is a name, a one-line
 description and a body of instructions. The agent is shown the names and
 descriptions in its tool guide and fetches a body with the ``use_skill`` tool
 only when it wants one, so a long skill costs no context until it is used.
@@ -73,6 +74,7 @@ KNOWN_TOOLS = frozenset({
     "ls", "read_file", "read_files", "search", "write_file", "edit_file", "mkdir", "delete",
     "run_cmd", "ask_user", "propose_plan", "set_todos", "use_skill", "mcp_describe", "render_video",
     "delegate_task", "delete_subagent",
+    "graph_context", "graph_search", "graph_neighbors", "graph_impact", "graph_read",
     "browser_open", "browser_snapshot", "browser_click", "browser_fill", "browser_press", "browser_select",
     "browser_wait", "browser_read", "browser_screenshot", "browser_back", "browser_close",
 })

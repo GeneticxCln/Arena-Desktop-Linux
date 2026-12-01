@@ -1228,7 +1228,7 @@
         permission_mode: demoStore.permissionMode,
         workspace: demoStore.workspace,
         workspace_chosen: true,
-        app_version: '7.6.0',
+        app_version: '7.7.0',
         pending_permissions: demoStore.pendingPermissions.length,
         demo: true
       };

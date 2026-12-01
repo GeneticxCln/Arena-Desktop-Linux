@@ -35,6 +35,12 @@ KIND = {
     "run_cmd": "shell",
     "use_skill": "read",
     "mcp_describe": "read",
+    # Local code-graph tools: strictly read-only queries against workspace SQLite index.
+    "graph_context": "read",
+    "graph_search": "read",
+    "graph_neighbors": "read",
+    "graph_impact": "read",
+    "graph_read": "read",
     # Browser tools: looking is a read; acting on a page is its own kind.
     "browser_snapshot": "read",
     "browser_read": "read",

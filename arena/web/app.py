@@ -410,7 +410,7 @@ _API_TOKEN = secrets.token_urlsafe(32)
 _BOOT_NONCE: str | None = None
 _BOOT_COOKIE_NAME = "_arena_boot"
 
-APP_VERSION = "7.6.0"
+APP_VERSION = "7.7.0"
 
 # One tick of every polling loop that waits on something outside the request
 # (a question the person has to answer, a permission, a preview URL). It is a
@@ -8655,7 +8655,8 @@ def _agent_run(client: ArenaClient, message: str, conv: dict):
         lane_tools.mcp_tools = mcp_tools
     # The skill menu has its own hash so each part is resent only when it changes,
     # and chats started before skills existed learn about them once.
-    skills_section = agent.skills_guide(skill_set) + agent.browser_guide(browser is not None)
+    skills_section = (agent.code_graph_guide() + agent.skills_guide(skill_set)
+                      + agent.browser_guide(browser is not None))
     skills_hash = hashlib.sha1(skills_section.encode("utf-8")).hexdigest()[:12] if skills_section else None
     if mcp_tools:
         yield _sse({"type": "agent", "stage": f"MCP tools available: {len(mcp_tools)}",
@@ -11381,7 +11382,8 @@ def _provider_track_stream(
                 mcp_tools = {}
                 yield _sse({"type": "notice", "text": f"MCP connectors unavailable: {exc}"})
             local_tools.mcp_tools = mcp_tools
-            mcp_guide = ((CONNECTORS.guide(mcp_tools) if mcp_tools else "") + agent.skills_guide(local_tools.skills)
+            mcp_guide = ((CONNECTORS.guide(mcp_tools) if mcp_tools else "") + agent.code_graph_guide()
+                         + agent.skills_guide(local_tools.skills)
                          + agent.browser_guide(local_tools.browser is not None))
 
         turn_prompt = message
@@ -12558,6 +12560,16 @@ def api_workspace():
     return jsonify({"workspace": str(root), "exists": root.is_dir(), "projects_dir": str(workspace.PROJECTS_DIR),
                     "panel_root": str(_panel_workspace_root()), "projects": workspace.list_projects(),
                     "track": _request_track()})
+
+
+@app.route("/api/workspace/graph/stats")
+def api_workspace_graph_stats():
+    root = _panel_workspace_root()
+    if not root.is_dir():
+        return jsonify({"indexed": False, "status": "empty", "files": 0, "nodes": 0, "edges": 0})
+    from arena.code_graph import CodeGraph
+    sync_flag = str(request.args.get("sync", "1")).strip().lower() not in ("0", "false", "no")
+    return jsonify(CodeGraph(root).stats(sync_first=sync_flag))
 
 
 def _workspace_panel_path(rel: str = "."):

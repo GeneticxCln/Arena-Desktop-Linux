@@ -1,3 +1,29 @@
+## Arena Desktop v7.7.0 (Native Linux)
+
+Adds a **Native Local Code-Graph Engine (`arena/code_graph.py`)** with **5 read-only agent graph tools**, the **`code-graph` built-in skill**, an optional **`ix-memory` (`ix mcp`) STDIO connector preset**, and a workspace graph stats endpoint — with **zero new external dependencies** (no Docker, ArangoDB, or Node.js required).
+
+### Highlights in 7.7.0
+
+- **Native SQLite Code-Graph Engine (`arena/code_graph.py`)**:
+  - Clean-room Python + SQLite (`WAL`) implementation inspired by Ix's 5-tool architecture, token-minimal `llm` wire format, file role classification, and lexical-first BM25 + graph issue localization.
+  - Exact Python `ast` extraction plus structural extractors for JS/TS/JSX/TSX, Go, Rust, Java/Kotlin/C#/Scala, C/C++, Ruby, PHP, and Bash, persisted per-workspace at `.arena-artifacts/codegraph.db` with full Battle/Side-by-Side lane isolation (`option-a` / `option-b`).
+  - Automatic incremental updates and dependent re-resolution hooked directly into `LocalTools` (`write_file`, `edit_file`, `delete`), external stdlib alias filtering (zero false `subprocess.run()` bindings), zero dangling edges (`unresolved_calls` tracked on callers), and strict workspace path-traversal confinement.
+- **5 Read-Only Code-Graph Tools & Built-in Skill (`arena/agent.py`, `arena/permissions.py`, `arena/builtin_skills/code-graph.md`)**:
+  - Exposed `graph_context` (target, `path:line` around mode, or `issue` BM25+graph localization), `graph_search` (definitions-first, tests hidden by default), `graph_neighbors` (`callers | callees | imports | imported_by | overrides` with exact `site=` lines and snippets), `graph_impact` (multi-hop blast radius, subsystem buckets, affected tests, risk level), and `graph_read` (read by symbol name or `path:start-end`, 400-line pages with `next=` cursor).
+  - Registered all 5 tools as read-only (`permissions.KIND`, `agent.READ_ONLY_TOOLS`, `skills.KNOWN_TOOLS`, `_INLINE_ALWAYS_TOOLS`) so Plan mode, research subagents, and web provider tabs can use them without interruption or premature artifact offloading.
+  - Added the `code-graph` built-in skill (and updated `choose-a-skill`) and `GET /api/workspace/graph/stats`.
+- **External `ix-memory` MCP Connector Preset (`arena/connectors.py`)**:
+  - Added a one-click `ix-memory` (`ix mcp`) STDIO connector preset in Connectors settings (with workspace `cwd`, optional `IX_ENDPOINT`, and `--tools=all` toggle) for users who already run the external Ix CLI + Docker stack.
+- **Packaging**:
+  - Registered `arena.code_graph` in `arena-cli.spec`.
+
+### Verification
+
+- Full test suite: **682 passed, 0 failed, 29 skipped** (including 15 new unit and integration tests in `tests/test_code_graph.py`).
+- Static checks (`ruff`, `node --check`, Cyrillic UI hygiene, `qwen.py` untouched) pass with 0 warnings.
+
+---
+
 ## Arena Desktop v7.6.0 (Native Linux)
 
 Adds **Agent Browser Tools** (private Chrome over `--remote-debugging-pipe`), **HTML-to-MP4 Video Rendering (`render_video` + `motion-video` skill)**, the **`reverse-engineer` skill**, **lazy MCP tool schemas (`mcp_describe`)**, and fixes **36 audited bugs** across security, concurrency, streaming providers, CLI, frontend UI, and Linux packaging.

@@ -37,6 +37,7 @@ hiddenimports = [
     'arena.native_subagents',
     'arena.permissions',
     'arena.agent',
+    'arena.code_graph',
     'arena.browser_agent',
     'arena.video_render',
     'arena.workspace',

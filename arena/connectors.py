@@ -275,6 +275,23 @@ def official_presets(workspace: Path) -> List[Dict[str, Any]]:
             "requirements": "Node.js (npx)", "docs": "https://github.com/microsoft/playwright-mcp",
             "Fields": [], "config": lambda v: {"command": "npx", "args": ["-y", "@playwright/mcp@latest"]},
         },
+        {
+            "id": "ix-memory", "name": "Ix Code Graph (ix mcp)", "vendor": "Ix Infrastructure",
+            "description": "External Ix tree-sitter code graph & memory server over STDIO (ix mcp). Use when you already run Ix + Docker for 27-language indexing.",
+            "requirements": "Ix CLI (ix), Node.js 22+, Docker", "docs": "https://github.com/ix-infrastructure/Ix",
+            "Fields": [
+                {"key": "path", "label": "Workspace folder", "type": "text", "default": ws},
+                {"key": "endpoint", "label": "Ix backend URL (optional)", "type": "text", "required": False,
+                 "help": "Leave blank to use Ix's default (http://localhost:8090)."},
+                {"key": "all_tools", "label": "Expose full tool catalog (--tools=all)", "type": "checkbox", "default": False},
+            ],
+            "config": lambda v: {
+                "command": "ix",
+                "args": ["mcp", "--tools=all"] if v.get("all_tools") else ["mcp"],
+                "cwd": v.get("path") or ws,
+                **({"env": {"IX_ENDPOINT": str(v["endpoint"]).strip()}} if str(v.get("endpoint") or "").strip() else {}),
+            },
+        },
     ]
 
 
