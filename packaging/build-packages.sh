@@ -61,7 +61,7 @@ fi
 NFPM="${NFPM:-$TOOLS/nfpm}"
 if [ ! -x "$NFPM" ]; then
   echo "Downloading nFPM $NFPM_VERSION..."
-  curl -fsSL -o "$TOOLS/nfpm.tar.gz" \
+  curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$TOOLS/nfpm.tar.gz" \
     "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}/nfpm_${NFPM_VERSION}_Linux_${NFPM_MACHINE}.tar.gz"
   EXPECTED_NFPM_SHA="$NFPM_SHA256"
   if [ -z "$EXPECTED_NFPM_SHA" ] && [ "$NFPM_VERSION" = "2.49.0" ] && [ "$NFPM_MACHINE" = "x86_64" ]; then
@@ -143,7 +143,7 @@ if [ "${SKIP_APPIMAGE:-0}" != "1" ]; then
   APPIMAGETOOL="${APPIMAGETOOL:-$TOOLS/appimagetool}"
   if [ ! -x "$APPIMAGETOOL" ]; then
     echo "Downloading appimagetool..."
-    curl -fsSL -o "$APPIMAGETOOL" \
+    curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -o "$APPIMAGETOOL" \
       "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${APPIMAGE_ARCH}.AppImage"
     if [ -n "$APPIMAGETOOL_SHA256" ]; then
       verify_sha256 "$APPIMAGETOOL" "$APPIMAGETOOL_SHA256" "appimagetool-${APPIMAGE_ARCH}.AppImage"

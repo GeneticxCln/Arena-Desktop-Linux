@@ -209,7 +209,7 @@ def test_tunnel_dying_after_address_falls_back_to_http2(tmp_path):
     counter.write_text("0")
     fake = _write_script(tmp_path / "cloudflared",
                          "#!/bin/sh\n"
-                         f"n=$(cat {counter}); n=$((n+1)); echo $n > {counter}\n"
+                         f"n=$(cat {counter}); n=$((n+1)); echo $n > {counter}.tmp && mv {counter}.tmp {counter}\n"
                          "echo 'INF |  https://fake-quic-dead.trycloudflare.com  |'\n"
                          "if [ \"$n\" -lt 2 ]; then echo 'ERR no recent network activity' >&2; exit 1; fi\n"
                          "sleep 30\n")
@@ -218,7 +218,7 @@ def test_tunnel_dying_after_address_falls_back_to_http2(tmp_path):
     try:
         mgr.start(["workspace"], wait_seconds=0)
         deadline = time.time() + 10
-        while time.time() < deadline and mgr._tunnel_protocol != "http2":
+        while time.time() < deadline and (mgr._tunnel_protocol != "http2" or counter.read_text().strip() != "2"):
             time.sleep(0.05)
         assert mgr._tunnel_protocol == "http2"
         assert counter.read_text().strip() == "2"
