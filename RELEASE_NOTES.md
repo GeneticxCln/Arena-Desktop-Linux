@@ -1,3 +1,27 @@
+## Arena Desktop v7.8.0 (Native Linux)
+
+Adds **Tencent AI Studio (`https://aistudio.tencent.ai/` / Hy AI Studio)** as a native WebKitGTK provider tab (`tencent`) with live Hy4 model discovery, cookie-verified sign-in detection, `XMLHttpRequest` + `fetch` SSE streaming, and full shared workspace tools/skills/memory support.
+
+### Highlights in 7.8.0
+
+- **Tencent AI Studio Provider (`arena/providers/tencent.py`)**:
+  - Added `TencentProvider` (`WebChatEngine` subclass) targeting `https://aistudio.tencent.ai/` with live model discovery & exact model switching (`Hy4 flash`, `Hy4`) via `.home4-model-ctrl` and `modelTabInfo` API fallback.
+  - Verified sign-in accurately via `GET https://api.hy.tencent.ai/api/new-portal/getuserinfo` (avoiding false positives on the guest composer), added `XMLHttpRequest` + `fetch` stream observation, OpenAI/Hunyuan PascalCase/Yuanbao typed SSE & NDJSON parsing, and user-prompt-safe TDesign/Hy DOM snapshot reading.
+- **Reusable Opt-In Stream Wildcard (`arena/providers/web_engine.py`)**:
+  - Added an opt-in `"*stream*"` content-type wildcard in `_install_fetch_observer` plus non-sensitive `obs_urls` timeout diagnostics without altering any existing provider.
+- **UI, Registry & Packaging**:
+  - Registered `tencent` across `arena/providers/__init__.py`, `arena/models.py` (`#2B82EE`), `arena/web/app.py`, `arena/web/static/{index.html,app.js,style.css}`, and `arena-cli.spec`.
+- **CI Reliability (`packaging/build-packages.sh`, `tests/test_gateway_lifecycle.py`)**:
+  - Added `--retry 5 --retry-all-errors` to `curl` downloads in `build-packages.sh` and eliminated a counter-file redirect race in `test_tunnel_dying_after_address_falls_back_to_http2`.
+
+### Verification
+
+- Live end-to-end verified in Arena Desktop against `https://aistudio.tencent.ai/` (`Hy4` / `Hy4 flash` model refresh, switch, submit, and 3.1 s streamed reply).
+- Full test suite: **687 passed, 0 failed, 29 skipped** (including `tests/test_tencent_provider.py`).
+- Static checks (`ruff`, `node --check`, `bash -n`, zero Cyrillic UI bytes, `qwen.py` untouched) pass cleanly.
+
+---
+
 ## Arena Desktop v7.7.0 (Native Linux)
 
 Adds a **Native Local Code-Graph Engine (`arena/code_graph.py`)** with **5 read-only agent graph tools**, the **`code-graph` built-in skill**, an optional **`ix-memory` (`ix mcp`) STDIO connector preset**, and a workspace graph stats endpoint — with **zero new external dependencies** (no Docker, ArangoDB, or Node.js required).

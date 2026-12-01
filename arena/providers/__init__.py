@@ -11,6 +11,7 @@ from arena.providers.kimi import KimiProvider
 from arena.providers.minimax import MiniMaxProvider
 from arena.providers.opencode import OpenCodeProvider
 from arena.providers.qwen import QwenProvider
+from arena.providers.tencent import TencentProvider
 from arena.providers.web_engine import get_window_factory, set_window_factory
 from arena.providers.zai import ZaiProvider
 
@@ -23,6 +24,7 @@ PROVIDERS: dict[str, Provider] = {
     "zai": ZaiProvider(),
     "minimax": MiniMaxProvider(),
     "freebuff": FreebuffProvider(),
+    "tencent": TencentProvider(),
     "opencode": OpenCodeProvider(),
     "antigravity": AntigravityProvider(),
 }

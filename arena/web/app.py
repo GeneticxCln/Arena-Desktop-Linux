@@ -410,7 +410,7 @@ _API_TOKEN = secrets.token_urlsafe(32)
 _BOOT_NONCE: str | None = None
 _BOOT_COOKIE_NAME = "_arena_boot"
 
-APP_VERSION = "7.7.0"
+APP_VERSION = "7.8.0"
 
 # One tick of every polling loop that waits on something outside the request
 # (a question the person has to answer, a permission, a preview URL). It is a
@@ -1014,6 +1014,7 @@ def _summarize_tab_for_memory(data: dict) -> str:
         "zai": "[Z.AI]",
         "minimax": "[MiniMax]",
         "freebuff": "[Freebuff]",
+        "tencent": "[Tencent]",
         "opencode": "[OpenCode]",
         "antigravity": "[Antigravity]",
     }

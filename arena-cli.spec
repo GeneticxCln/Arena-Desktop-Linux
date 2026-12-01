@@ -59,6 +59,7 @@ hiddenimports = [
     'arena.providers.zai',
     'arena.providers.minimax',
     'arena.providers.freebuff',
+    'arena.providers.tencent',
     'arena.providers.opencode',
     'arena.providers.antigravity',
     'arena.tools',

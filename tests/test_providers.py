@@ -98,6 +98,7 @@ def test_provider_registry_lists_all_providers():
         "zai",
         "minimax",
         "freebuff",
+        "tencent",
         "opencode",
         "antigravity",
     ]

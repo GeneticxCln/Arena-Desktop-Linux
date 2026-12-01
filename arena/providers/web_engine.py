@@ -837,6 +837,7 @@ class WebChatEngine(Provider):
             return False
         script = f"""(() => {{
           window.__apObsPatterns = {json.dumps(list(patterns))};
+          window.__apObsUrls = [];
           window.__apObs = {{ active: false, status: 0, url: '', chunks: [], done: false, error: '', seq: (window.__apObs && window.__apObs.seq ? window.__apObs.seq + 1 : 1) }};
           if (window.__apObsHooked) return 'reset';
           window.__apObsHooked = true;
@@ -845,11 +846,18 @@ class WebChatEngine(Provider):
             const url = typeof input === 'string' ? input : (input && input.url ? String(input.url) : '');
             const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
             const pats = window.__apObsPatterns || [];
-            const matched = method === 'POST' && pats.some((p) => url.indexOf(p) !== -1);
+            const wantAnyStream = pats.includes('*stream*');
+            const urlMatched = method === 'POST' && pats.some((p) => p !== '*stream*' && url.indexOf(p) !== -1);
             return origFetch(input, init).then((res) => {{
+              const ct = String((res.headers && res.headers.get && res.headers.get('content-type')) || '').toLowerCase();
+              const isStream = ct.includes('event-stream') || ct.includes('grpc') || ct.includes('connect') || ct.includes('octet-stream') || ct.includes('ndjson');
+              try {{
+                if (Array.isArray(window.__apObsUrls) && window.__apObsUrls.length < 15 && (method === 'POST' || isStream)) {{
+                  window.__apObsUrls.push(method + ' ' + url.split('?')[0].slice(0, 120) + ' [' + ct.split(';')[0] + ']');
+                }}
+              }} catch (e) {{}}
+              const matched = urlMatched || (wantAnyStream && isStream);
               if (matched) {{
-                const ct = String((res.headers && res.headers.get && res.headers.get('content-type')) || '').toLowerCase();
-                const isStream = ct.includes('event-stream') || ct.includes('grpc') || ct.includes('connect') || ct.includes('octet-stream');
                 const cur = window.__apObs;
                 // Do not let a non-streaming metadata POST overwrite an active streaming reply!
                 if (cur && cur.active && !cur.done && cur.isStream && !isStream) {{
@@ -2007,10 +2015,14 @@ class WebChatEngine(Provider):
                     or (time.time() - started) > 40.0
                 )
             ):
+                obs_urls = self.eval_js(
+                    "(() => JSON.stringify(Array.isArray(window.__apObsUrls) ? window.__apObsUrls : []))()",
+                    timeout=1.5,
+                )
                 diag.note(
                     f"provider_turn_timeout provider={self.id} sel={snap.get('sel', '')} "
                     f"count={count} before={before_count} streaming={streaming} "
-                    f"saw_activity={saw_activity} href={href[:120]}"
+                    f"saw_activity={saw_activity} href={href[:120]} obs_urls={obs_urls}"
                 )
                 probe2 = self.probe_page()
                 if _looks_like_human_check(probe2.get("title", ""), probe2.get("body_sample", "")):

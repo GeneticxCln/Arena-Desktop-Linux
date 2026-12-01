@@ -35,6 +35,7 @@ ORG_COLOR_MAP = {
     "stepfun": "#EC4899",      # Pink
     "minimax": "#14B8A6",      # Teal
     "freebuff": "#22C55E",     # Freebuff Emerald
+    "tencent": "#2B82EE",      # Tencent Blue
     "opencode": "#F97316",     # OpenCode Orange
     "ollama": "#94A3B8",       # Ollama Slate
     "cohere": "#F43F5E",       # Rose

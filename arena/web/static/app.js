@@ -263,6 +263,7 @@
     if (/command|cohere/.test(text)) return 'cohere';
     if (/minimax|abab/.test(text)) return 'minimax';
     if (/freebuff|codebuff/.test(text)) return 'freebuff';
+    if (/\bhy4\b|\bhy-mt|hunyuan|tencent/.test(text)) return 'tencent';
     if (/opencode/.test(text)) return 'opencode';
     if (/ollama/.test(text)) return 'ollama';
     return '';
@@ -1228,7 +1229,7 @@
         permission_mode: demoStore.permissionMode,
         workspace: demoStore.workspace,
         workspace_chosen: true,
-        app_version: '7.7.0',
+        app_version: '7.8.0',
         pending_permissions: demoStore.pendingPermissions.length,
         demo: true
       };
@@ -1762,6 +1763,7 @@
           { id: 'zai', name: 'Z.AI / GLM', short_name: 'Z.AI', badge: 'Z', badge_class: 'is-zai', description: 'chat.z.ai signed-in window', kind: 'webview', available: false, signed_in: false, open: false, detail: 'Demo mode' },
           { id: 'minimax', name: 'MiniMax', short_name: 'MiniMax', badge: 'M', badge_class: 'is-minimax', description: 'agent.minimax.io signed-in window', kind: 'webview', available: false, signed_in: false, open: false, detail: 'Demo mode' },
           { id: 'freebuff', name: 'Freebuff', short_name: 'Freebuff', badge: 'F', badge_class: 'is-freebuff', description: 'freebuff.com/chat signed-in window', kind: 'webview', available: false, signed_in: false, open: false, detail: 'Demo mode' },
+          { id: 'tencent', name: 'Tencent AI Studio', short_name: 'Tencent', badge: 'T', badge_class: 'is-tencent', description: 'aistudio.tencent.ai signed-in window', kind: 'webview', available: false, signed_in: false, open: false, detail: 'Demo mode' },
           { id: 'opencode', name: 'OpenCode', short_name: 'OpenCode', badge: 'O', badge_class: 'is-opencode', description: 'Local OpenCode CLI runtime', kind: 'local_agent', available: false, signed_in: false, open: false, detail: 'Demo mode' },
           { id: 'antigravity', name: 'Antigravity', short_name: 'Antigravity', badge: '\u25b2', badge_class: 'is-antigravity', description: 'Local Google Antigravity runtime', kind: 'local_agent', available: false, signed_in: false, open: false, detail: 'Demo mode' }
         ],
@@ -2432,7 +2434,7 @@ You can start with a more structured option: one script, short captions, and a c
       modality: validModality(raw.modality),
       agent_backend: raw.agent_backend === 'arena' ? 'arena' : raw.agent_backend === 'local' ? 'local' : null,
       pinned: Boolean(raw.pinned ?? raw.starred),
-      source: ['arena', 'google', 'deepseek', 'claude', 'chatgpt', 'qwen', 'kimi', 'zai', 'minimax', 'freebuff', 'opencode', 'antigravity'].includes(raw.source)
+      source: ['arena', 'google', 'deepseek', 'claude', 'chatgpt', 'qwen', 'kimi', 'zai', 'minimax', 'freebuff', 'tencent', 'opencode', 'antigravity'].includes(raw.source)
         ? raw.source
         : 'local',
       workspace: typeof raw.workspace === 'string' ? raw.workspace : '',
@@ -3608,6 +3610,7 @@ You can start with a more structured option: one script, short captions, and a c
     zai: { label: 'Z.AI / GLM', badge: 'Z', cls: 'is-zai', title: '<em>Z.AI</em> / GLM', lede: 'Chat with Z.AI / GLM (chat.z.ai) inside your signed-in Linux WebKitGTK session, sharing workspace memory and read/write tools with sibling tabs.', note: 'Pure WebKitGTK signed-in window · no CLI or API key required', placeholder: 'Ask Z.AI / GLM…' },
     minimax: { label: 'MiniMax', badge: 'M', cls: 'is-minimax', title: 'Mini<em>Max</em>', lede: 'Chat with MiniMax (agent.minimax.io) inside your signed-in Linux WebKitGTK session, sharing workspace memory and read/write tools with sibling tabs.', note: 'Pure WebKitGTK signed-in window · no CLI or API key required', placeholder: 'Ask MiniMax…' },
     freebuff: { label: 'Freebuff', badge: 'F', cls: 'is-freebuff', title: '<em>Freebuff</em> Chat', lede: 'Chat with Freebuff (freebuff.com/chat) inside your signed-in Linux WebKitGTK session, sharing workspace memory, skills, and read/write tools with sibling tabs.', note: 'Pure WebKitGTK signed-in window · no CLI or API key required', placeholder: 'Ask Freebuff…' },
+    tencent: { label: 'Tencent AI Studio', badge: 'T', cls: 'is-tencent', title: '<em>Tencent</em> AI Studio', lede: 'Chat with Tencent AI Studio (aistudio.tencent.ai / Hy4) inside your signed-in Linux WebKitGTK session, sharing workspace memory, skills, and read/write tools with sibling tabs.', note: 'Pure WebKitGTK signed-in window · no CLI or API key required', placeholder: 'Ask Tencent AI Studio…' },
     opencode: { label: 'OpenCode', badge: 'O', cls: 'is-opencode', title: '<em>OpenCode</em> CLI', lede: 'Run your local OpenCode CLI agent directly inside this workspace with all configured OpenCode & Ollama models, persistent sessions, MEMORY.md, and cross-tab summaries.', note: 'Local OpenCode CLI runtime (auto-detects opencode & live models)', placeholder: 'Ask OpenCode…' },
     antigravity: { label: 'Antigravity', badge: '\u25b2', cls: 'is-antigravity', title: 'Google <em>Antigravity</em>', lede: 'Run your local Google Antigravity agent directly inside this workspace, sharing MEMORY.md and cross-tab summaries.', note: 'Local Antigravity runtime (auto-detects agy CLI or google-antigravity SDK)', placeholder: 'Ask Antigravity…' }
   };
@@ -3794,7 +3797,7 @@ You can start with a more structured option: one script, short captions, and a c
           list.appendChild(el('div', { class: 'popover-empty', text: models.length ? 'No matching models.' : `No models retrieved from ${meta.label} yet.` }));
         } else {
           const current = selectedProviderModel(track);
-          const fallbackOrgMap = { deepseek: 'deepseek', claude: 'anthropic', chatgpt: 'openai', qwen: 'alibaba', kimi: 'kimi', zai: 'zai', minimax: 'minimax', freebuff: 'freebuff', opencode: 'opencode', antigravity: 'google' };
+          const fallbackOrgMap = { deepseek: 'deepseek', claude: 'anthropic', chatgpt: 'openai', qwen: 'alibaba', kimi: 'kimi', zai: 'zai', minimax: 'minimax', freebuff: 'freebuff', tencent: 'tencent', opencode: 'opencode', antigravity: 'google' };
           const hasGroups = filtered.some((m) => Boolean(m.group));
           const renderItem = (m) => {
             const caps = Array.isArray(m.capabilities) ? m.capabilities : [];
