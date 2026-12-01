@@ -79,7 +79,6 @@ class TencentProvider(WebChatEngine):
         '[class*="hy-markdown"]',
         '[class*="speech-markdown"]',
         ".t-chat__text--assistant",
-        ".t-chat__content",
         '[class*="t-chat-item"][class*="assistant"]',
         '[class*="agent-chat__bubble--ai"]',
         '[class*="hy-chat"] [class*="assistant"] [class*="markdown"]',
@@ -142,14 +141,20 @@ class TencentProvider(WebChatEngine):
             if isinstance(data, dict):
                 if data.get("error"):
                     return False
-                # Any non-empty user payload / code == 0 indicates an active signed-in session.
                 code = data.get("code")
                 if code is not None and code not in (0, "0", 200, "200"):
                     return False
-                user_obj = data.get("data") if isinstance(data.get("data"), dict) else data
+                ret = data.get("ret")
+                if ret is not None and ret not in (0, "0"):
+                    return False
+                inner = data.get("data")
+                if "data" in data and (inner is None or (isinstance(inner, dict) and not inner)):
+                    return False
+                user_obj = inner if isinstance(inner, dict) else data
                 if any(user_obj.get(k) for k in ("uid", "userId", "user_id", "email", "name", "nick", "nickname", "openid")):
                     return True
-            return True
+                return False
+            return None
         return None
 
     def _shows_signed_out_page(self) -> bool:
@@ -280,9 +285,17 @@ class TencentProvider(WebChatEngine):
             scraped = self.eval_js(
                 r"""(() => {
                   const out = [];
-                  const items = Array.from(document.querySelectorAll(
-                    'li.home4-model-ctrl__item, .t-popup__content ul.t-select__list li.t-select-option'
-                  ));
+                  const isVis = (n) => {{
+                    if (!n) return false;
+                    const r = n.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0) return false;
+                    const cs = getComputedStyle(n);
+                    return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
+                  }};
+                  let items = Array.from(document.querySelectorAll('li.home4-model-ctrl__item')).filter(isVis);
+                  if (!items.length) {{
+                    items = Array.from(document.querySelectorAll('.t-popup__content ul.t-select__list li.t-select-option')).filter(isVis);
+                  }}
                   for (const el of items) {
                     const clone = el.cloneNode(true);
                     clone.querySelectorAll('.new-badge, [class*="badge"]').forEach((n) => n.remove());
@@ -426,9 +439,10 @@ class TencentProvider(WebChatEngine):
                 const ct = String(xhr.getResponseHeader && xhr.getResponseHeader('content-type') || '').toLowerCase();
                 if (xhr.readyState >= 2) recordUrl(ct);
                 const isStream = ct.includes('event-stream') || ct.includes('ndjson') || ct.includes('octet-stream');
-                if (!attachedObs && xhr.readyState >= 3 && (urlMatched || (wantAnyStream && isStream))) {{
+                const isTextType = !xhr.responseType || xhr.responseType === 'text';
+                if (!attachedObs && isTextType && xhr.readyState >= 3 && (urlMatched || (wantAnyStream && method === 'POST' && isStream))) {{
                   const cur = window.__apObs;
-                  if (!(cur && cur.active && !cur.done && cur.isStream && !isStream)) {{
+                  if (!(cur && cur.active && !cur.done && cur.isStream && (!isStream || (Array.isArray(cur.chunks) && cur.chunks.length > 0)))) {{
                     attachedObs = {{
                       active: true,
                       isStream,
@@ -442,16 +456,18 @@ class TencentProvider(WebChatEngine):
                     window.__apObs = attachedObs;
                   }}
                 }}
-                if (attachedObs && typeof xhr.responseText === 'string' && xhr.responseText.length > lastLen) {{
+                if (attachedObs && isTextType && typeof xhr.responseText === 'string' && xhr.responseText.length > lastLen) {{
                   const delta = xhr.responseText.slice(lastLen);
                   lastLen = xhr.responseText.length;
                   if (delta) attachedObs.chunks.push(delta);
                 }}
+              }} catch (e) {{}}
+              finally {{
                 if (attachedObs && xhr.readyState === 4) {{
-                  attachedObs.status = Number(xhr.status || attachedObs.status || 0);
+                  try {{ attachedObs.status = Number(xhr.status || attachedObs.status || 0); }} catch (e) {{}}
                   attachedObs.done = true;
                 }}
-              }} catch (e) {{}}
+              }}
             }};
             xhr.addEventListener('progress', onUpdate);
             xhr.addEventListener('readystatechange', onUpdate);
@@ -475,6 +491,7 @@ class TencentProvider(WebChatEngine):
               '[contenteditable="true"], .ProseMirror, .hy-chat-input-wrapper, ' +
               '.side-menu-layout__l, [class*="side-menu"], [class*="sidebar"], [class*="history-list"], ' +
               '[class*="user-msg"], [class*="user-message"], [class*="msg-user"], [class*="bubble--user"], ' +
+              '.t-chat__item--user, .t-chat__text--user, ' +
               '[class*="is-user"], [class*="question"], [data-role="user"], [data-testid="user-message"], ' +
               '[data-message-author-role="user"]'
             )
@@ -605,13 +622,19 @@ class TencentProvider(WebChatEngine):
                 payload = line
             else:
                 continue
-            if not payload or payload == "[DONE]":
+            if not payload:
+                continue
+            if payload == "[DONE]":
+                events.append({"type": "done"})
                 continue
             try:
                 pkt = json.loads(payload)
             except ValueError:
                 continue
             if not isinstance(pkt, dict):
+                continue
+            # Ignore standard JSON API status envelopes (e.g. {"code": 0, "msg": "success", "data": null})
+            if ("code" in pkt or "ret" in pkt) and not isinstance(pkt.get("data"), dict) and not pkt.get("choices") and not pkt.get("Choices") and not pkt.get("type"):
                 continue
 
             # Format A: OpenAI-style lowercase or Hunyuan PascalCase choices/Choices
@@ -643,13 +666,17 @@ class TencentProvider(WebChatEngine):
                     continue
 
             # Format C: Nested data object (Hunyuan / Tencent portal custom SSE envelope)
+            has_envelope = "code" in pkt or "ret" in pkt
             data = pkt.get("data") if isinstance(pkt.get("data"), dict) else pkt
+            if has_envelope and data is pkt:
+                continue
+            text_keys = ("delta", "text", "content", "answer", "output", "reply") if has_envelope else ("delta", "msg", "text", "content", "answer", "output", "reply")
             for rkey in ("reasoning_content", "reasoningContent", "thought", "think"):
                 rv = data.get(rkey)
                 if isinstance(rv, str) and rv:
                     events.append({"type": "reasoning", "text": rv})
                     break
-            for tkey in ("delta", "msg", "text", "content", "answer", "output", "reply"):
+            for tkey in text_keys:
                 tv = data.get(tkey)
                 if isinstance(tv, str) and tv:
                     if tkey == "reply":

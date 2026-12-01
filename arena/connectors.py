@@ -326,6 +326,8 @@ class ConnectorManager:
         self._signatures: Dict[str, str] = {}
         self._errors: Dict[str, str] = {}
         self._failed_at: Dict[str, float] = {}
+        self._gen: Dict[str, int] = {}
+        self._shutdown_gen: int = 0
         self._lock = threading.RLock()
 
     @property
@@ -429,6 +431,7 @@ class ConnectorManager:
             raise ValueError("STDIO connector has no command")
         sig = self._signature(server)
         with self._lock:
+            start_shutdown_gen = self._shutdown_gen
             existing = self._clients.get(name)
             if existing and existing.process and existing.process.poll() is None \
                     and self._signatures.get(name) == sig:
@@ -437,6 +440,8 @@ class ConnectorManager:
                 failed_ts = self._failed_at.get(name)
                 if failed_ts is not None and (time.monotonic() - failed_ts) < self._RETRY_COOLDOWN_S:
                     return self._summary(server)
+            start_gen = self._gen.get(name, 0) + 1
+            self._gen[name] = start_gen
             old_client = self._clients.pop(name, None)
             self._signatures.pop(name, None)
             command = [expand_env_value(server["command"]), *[expand_env_value(arg) for arg in server.get("args", [])]]
@@ -449,8 +454,11 @@ class ConnectorManager:
                 pass
         client = McpStdioClient(command=command, env=env, cwd=cwd)
         ok = client.start(timeout=timeout)
+        discard_client = False
         with self._lock:
-            if ok:
+            if self._shutdown_gen != start_shutdown_gen or self._gen.get(name) != start_gen:
+                discard_client = True
+            elif ok:
                 prev = self._clients.get(name)
                 if prev is not None and prev is not client:
                     try:
@@ -465,10 +473,17 @@ class ConnectorManager:
                 if name not in self._clients:
                     self._errors[name] = client.last_error or "MCP server did not start"
                     self._failed_at[name] = time.monotonic()
-            return self._summary(server)
+            summary = self._summary(server)
+        if discard_client:
+            try:
+                client.stop()
+            except Exception:
+                pass
+        return summary
 
     def disconnect(self, name: str) -> None:
         with self._lock:
+            self._gen[name] = self._gen.get(name, 0) + 1
             client = self._clients.pop(name, None)
             self._signatures.pop(name, None)
             self._failed_at.pop(name, None)
@@ -476,43 +491,44 @@ class ConnectorManager:
             client.stop()
 
     def set_enabled(self, name: str, enabled: bool) -> Dict[str, Any]:
-        data = read_config(self._config_path)
-        servers = data.setdefault("mcpServers", {})
-        if name not in servers:
-            raise KeyError(f"Connector not found: {name}")
-        entry = servers[name]
-        if not isinstance(entry, dict):
-            raise ValueError("Connector entry must be a JSON object")
-        entry["disabled"] = not bool(enabled)
-        entry.pop("enabled", None)
-        save_config(data, self._config_path)
+        with self._lock:
+            data = read_config(self._config_path)
+            servers = data.setdefault("mcpServers", {})
+            if name not in servers:
+                raise KeyError(f"Connector not found: {name}")
+            entry = servers[name]
+            if not isinstance(entry, dict):
+                raise ValueError("Connector entry must be a JSON object")
+            entry["disabled"] = not bool(enabled)
+            entry.pop("enabled", None)
+            save_config(data, self._config_path)
         if not enabled:
             self.disconnect(name)
         return self.list()
 
     def remove(self, name: str) -> Dict[str, Any]:
-        data = read_config(self._config_path)
-        servers = data.setdefault("mcpServers", {})
-        if name not in servers:
-            raise KeyError(f"Connector not found: {name}")
-        self.disconnect(name)
-        servers.pop(name, None)
-        save_config(data, self._config_path)
         with self._lock:
+            data = read_config(self._config_path)
+            servers = data.setdefault("mcpServers", {})
+            if name not in servers:
+                raise KeyError(f"Connector not found: {name}")
+            self.disconnect(name)
+            servers.pop(name, None)
+            save_config(data, self._config_path)
             self._errors.pop(name, None)
         return self.list()
 
     def add_entry(self, name: str, entry: Dict[str, Any], overwrite: bool = False) -> Dict[str, Any]:
         name = validate_server_name(name)
-        data = read_config(self._config_path)
-        servers = data.setdefault("mcpServers", {})
-        if name in servers and not overwrite:
-            raise ValueError(f"Connector already exists: {name}")
         normalize_server_entry(name, entry)
-        self.disconnect(name)
-        servers[name] = entry
-        save_config(data, self._config_path)
         with self._lock:
+            data = read_config(self._config_path)
+            servers = data.setdefault("mcpServers", {})
+            if name in servers and not overwrite:
+                raise ValueError(f"Connector already exists: {name}")
+            self.disconnect(name)
+            servers[name] = entry
+            save_config(data, self._config_path)
             self._errors.pop(name, None)
         return self.list()
 
@@ -547,12 +563,15 @@ class ConnectorManager:
 
     def tool_map(self) -> Dict[str, Dict[str, Any]]:
         with self._lock:
+            config_ok = False
             servers = {}
             try:
                 servers = self._servers()
+                config_ok = True
             except ValueError:
                 pass
-            self._drop_stale(servers)
+            if config_ok:
+                self._drop_stale(servers)
             out: Dict[str, Dict[str, Any]] = {}
             for server_name, client in list(self._clients.items()):
                 if not client.process or client.process.poll() is not None:
@@ -623,6 +642,7 @@ class ConnectorManager:
 
     def shutdown(self) -> None:
         with self._lock:
+            self._shutdown_gen += 1
             for name in list(self._clients):
                 self.disconnect(name)
 

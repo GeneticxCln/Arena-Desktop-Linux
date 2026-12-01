@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import re
-import select
+import selectors
 import shutil
 import signal
 import subprocess
@@ -534,56 +534,64 @@ class OpenCodeProvider(Provider):
                         emitted_error = True
                     yield ev
 
-            while True:
-                if stop_event is not None and stop_event.is_set():
-                    _kill_proc_group(proc)
-                    return
-                now = time.time()
-                if (now - last_output) > idle_limit:
-                    timed_out_msg = f"opencode CLI produced no output for {int(idle_limit)}s and was stopped."
-                    _kill_proc_group(proc)
-                    break
-                if (now - started) > total_limit:
-                    timed_out_msg = f"opencode CLI exceeded the {int(total_limit)}s limit and was stopped."
-                    _kill_proc_group(proc)
-                    break
-                try:
-                    rlist, _, _ = select.select([stdout_fd], [], [], 0.15)
-                except (OSError, ValueError):
-                    break
-                if not rlist:
-                    if proc.poll() is not None:
-                        # Drain any bytes written right before exit
-                        while True:
-                            try:
-                                r2, _, _ = select.select([stdout_fd], [], [], 0)
-                            except (OSError, ValueError):
-                                break
-                            if not r2:
-                                break
-                            try:
-                                extra = os.read(stdout_fd, 4096)
-                            except OSError:
-                                break
-                            if not extra:
-                                break
-                            line_buf += decoder.decode(extra, final=False)
-                            while "\n" in line_buf:
-                                one_line, line_buf = line_buf.split("\n", 1)
-                                yield from _process_line(one_line)
+            sel = selectors.DefaultSelector()
+            sel.register(stdout_fd, selectors.EVENT_READ)
+            try:
+                while True:
+                    if stop_event is not None and stop_event.is_set():
+                        _kill_proc_group(proc)
+                        return
+                    now = time.time()
+                    if (now - last_output) > idle_limit:
+                        timed_out_msg = f"opencode CLI produced no output for {int(idle_limit)}s and was stopped."
+                        _kill_proc_group(proc)
                         break
-                    continue
+                    if (now - started) > total_limit:
+                        timed_out_msg = f"opencode CLI exceeded the {int(total_limit)}s limit and was stopped."
+                        _kill_proc_group(proc)
+                        break
+                    try:
+                        ready = sel.select(timeout=0.15)
+                    except (OSError, ValueError):
+                        break
+                    if not ready:
+                        if proc.poll() is not None:
+                            # Drain any bytes written right before exit
+                            while True:
+                                try:
+                                    r2 = sel.select(timeout=0)
+                                except (OSError, ValueError):
+                                    break
+                                if not r2:
+                                    break
+                                try:
+                                    extra = os.read(stdout_fd, 4096)
+                                except OSError:
+                                    break
+                                if not extra:
+                                    break
+                                line_buf += decoder.decode(extra, final=False)
+                                while "\n" in line_buf:
+                                    one_line, line_buf = line_buf.split("\n", 1)
+                                    yield from _process_line(one_line)
+                            break
+                        continue
+                    try:
+                        raw = os.read(stdout_fd, 4096)
+                    except OSError:
+                        break
+                    if not raw:
+                        break
+                    last_output = time.time()
+                    line_buf += decoder.decode(raw, final=False)
+                    while "\n" in line_buf:
+                        one_line, line_buf = line_buf.split("\n", 1)
+                        yield from _process_line(one_line)
+            finally:
                 try:
-                    raw = os.read(stdout_fd, 4096)
-                except OSError:
-                    break
-                if not raw:
-                    break
-                last_output = time.time()
-                line_buf += decoder.decode(raw, final=False)
-                while "\n" in line_buf:
-                    one_line, line_buf = line_buf.split("\n", 1)
-                    yield from _process_line(one_line)
+                    sel.close()
+                except Exception:
+                    pass
 
             tail = decoder.decode(b"", final=True)
             if tail:
@@ -591,7 +599,13 @@ class OpenCodeProvider(Provider):
             if line_buf.strip():
                 yield from _process_line(line_buf)
 
-            rc = proc.wait(timeout=10)
+            try:
+                rc = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                _kill_proc_group(proc)
+                rc = -1
+                if not timed_out_msg:
+                    timed_out_msg = "opencode CLI did not exit cleanly after closing stdout."
             err_thread.join(timeout=1.0)
 
             if not saw_json and plain_fallback and rc == 0 and not timed_out_msg:

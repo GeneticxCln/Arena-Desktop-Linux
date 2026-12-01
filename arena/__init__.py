@@ -2,5 +2,5 @@
 Arena Desktop - Unofficial desktop & CLI client for arena.ai
 """
 
-__version__ = "7.8.0"
+__version__ = "7.9.0"
 

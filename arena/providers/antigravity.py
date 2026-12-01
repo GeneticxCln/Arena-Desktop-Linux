@@ -7,7 +7,7 @@ import logging
 import os
 import queue
 import re
-import select
+import selectors
 import shutil
 import signal
 import subprocess
@@ -246,7 +246,19 @@ class AntigravityProvider(Provider):
         self, prompt: str, workspace: str, model: str = "", permission_mode: str = "", stop_event=None
     ) -> Iterator[dict]:
         import inspect
-        from google.antigravity import Agent, CapabilitiesConfig, LocalAgentConfig  # type: ignore
+        try:
+            from google.antigravity import Agent, CapabilitiesConfig, LocalAgentConfig  # type: ignore
+        except Exception as exc:
+            LOG.warning("Antigravity SDK import failed (%s); falling back to CLI if available", exc)
+            if _find_agy_cli():
+                yield from self._stream_via_cli(prompt, workspace, model, permission_mode, stop_event)
+                return
+            yield {
+                "type": "error",
+                "code": "antigravity_sdk",
+                "message": f"Antigravity SDK is incompatible or missing symbols: {exc}",
+            }
+            return
 
         out_q: "queue.Queue[Optional[dict]]" = queue.Queue()
         loop_box: dict = {"cancel": False}
@@ -432,57 +444,71 @@ class AntigravityProvider(Provider):
             idle_limit = 180.0
             total_limit = 900.0
             timed_out_msg = ""
-            while True:
-                if stop_event is not None and stop_event.is_set():
-                    _kill_proc_group(proc)
-                    return
-                now = time.time()
-                if (now - last_output) > idle_limit:
-                    timed_out_msg = f"agy CLI produced no output for {int(idle_limit)}s and was stopped."
-                    _kill_proc_group(proc)
-                    break
-                if (now - started) > total_limit:
-                    timed_out_msg = f"agy CLI exceeded the {int(total_limit)}s limit and was stopped."
-                    _kill_proc_group(proc)
-                    break
-                try:
-                    rlist, _, _ = select.select([stdout_fd], [], [], 0.15)
-                except (OSError, ValueError):
-                    break
-                if not rlist:
-                    if proc.poll() is not None:
-                        while True:
-                            try:
-                                r2, _, _ = select.select([stdout_fd], [], [], 0)
-                            except (OSError, ValueError):
-                                break
-                            if not r2:
-                                break
-                            try:
-                                extra = os.read(stdout_fd, 4096)
-                            except OSError:
-                                break
-                            if not extra:
-                                break
-                            text = decoder.decode(extra, final=False)
-                            if text:
-                                yield {"type": "text", "text": text}
+            sel = selectors.DefaultSelector()
+            sel.register(stdout_fd, selectors.EVENT_READ)
+            try:
+                while True:
+                    if stop_event is not None and stop_event.is_set():
+                        _kill_proc_group(proc)
+                        return
+                    now = time.time()
+                    if (now - last_output) > idle_limit:
+                        timed_out_msg = f"agy CLI produced no output for {int(idle_limit)}s and was stopped."
+                        _kill_proc_group(proc)
                         break
-                    continue
+                    if (now - started) > total_limit:
+                        timed_out_msg = f"agy CLI exceeded the {int(total_limit)}s limit and was stopped."
+                        _kill_proc_group(proc)
+                        break
+                    try:
+                        ready = sel.select(timeout=0.15)
+                    except (OSError, ValueError):
+                        break
+                    if not ready:
+                        if proc.poll() is not None:
+                            while True:
+                                try:
+                                    r2 = sel.select(timeout=0)
+                                except (OSError, ValueError):
+                                    break
+                                if not r2:
+                                    break
+                                try:
+                                    extra = os.read(stdout_fd, 4096)
+                                except OSError:
+                                    break
+                                if not extra:
+                                    break
+                                text = decoder.decode(extra, final=False)
+                                if text:
+                                    yield {"type": "text", "text": text}
+                            break
+                        continue
+                    try:
+                        raw = os.read(stdout_fd, 4096)
+                    except OSError:
+                        break
+                    if not raw:
+                        break
+                    last_output = time.time()
+                    text = decoder.decode(raw, final=False)
+                    if text:
+                        yield {"type": "text", "text": text}
+            finally:
                 try:
-                    raw = os.read(stdout_fd, 4096)
-                except OSError:
-                    break
-                if not raw:
-                    break
-                last_output = time.time()
-                text = decoder.decode(raw, final=False)
-                if text:
-                    yield {"type": "text", "text": text}
+                    sel.close()
+                except Exception:
+                    pass
             tail = decoder.decode(b"", final=True)
             if tail:
                 yield {"type": "text", "text": tail}
-            rc = proc.wait(timeout=10)
+            try:
+                rc = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                _kill_proc_group(proc)
+                rc = -1
+                if not timed_out_msg:
+                    timed_out_msg = "agy CLI did not exit cleanly after closing stdout."
             err_thread.join(timeout=1.0)
             if timed_out_msg:
                 yield {

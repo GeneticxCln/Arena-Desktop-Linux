@@ -1,3 +1,30 @@
+## Arena Desktop v7.9.0 (Native Linux)
+
+Introduces a unified **Appearance & Multi-Theme System** (7 curated dark & light themes + System auto, 7 independent accent presets, typography/reading-width/density controls, live `xterm.js` terminal sync, and zero-FOUC native window & server-side boot), reorganizes Settings into grouped sections, and ships a comprehensive **full-project security, stability, code-graph, and provider hardening pass**.
+
+### Highlights in 7.9.0
+
+- **Appearance Tab & Multi-Theme Engine (`arena/themes.py`, `arena/web/static/{style.css,app.js,index.html}`)**:
+  - Unified over 1,200 hardcoded CSS color rules onto a canonical semantic token layer with full light-mode contrast parity across chat, code blocks, workspace panels, modals, toasts, provider badges, and scrollbars.
+  - Added **7 built-in themes** (`Graphite` default, `Paper`, `Midnight`, `Deep Moss`, `Arctic Slate`, `Warm Dusk`, `Cool Mist`) plus **System** (`prefers-color-scheme` auto-follow) and **7 independent accent color presets** (`Default`, `Emerald`, `Blue`, `Violet`, `Amber`, `Rose`, `Teal`).
+  - Added **Settings → Appearance** (with grouped Settings navigation: *Personal*, *Workspace & AI*, *System*), featuring a live miniature chat preview, 8-card theme gallery, accent swatches, segmented controls for text size (`13px–16px`), message font (*System Sans*, *Editorial Serif*, *Monospace*), reading width, and interface density, plus toggles for ambient glow, code line wrapping, reduced motion, terminal palette sync, and Google AI mode OLED black canvas.
+  - Added `Ctrl+K` Command Palette quick-switch actions (`Appearance & Themes` and `Theme: ...`), zero-FOUC server-side `<html data-*>` injection in `arena/web/app.py`, native window `background_color` + Quick Ask theming in `arena/desktop.py`, and live `xterm.js` palette & PTY font-size sync.
+- **Backend, Security & Code-Graph Hardening**:
+  - Fixed PTY terminal `os.killpg` self-kill race on rapid close (`arena/terminal.py`) and added generation-guarded shutdown handling in `TerminalManager` & `ConnectorManager`.
+  - Fixed `CodeGraph` `ON DELETE CASCADE` silently dropping incoming caller/importer edges when editing function bodies without changing symbol signatures, plus automatic recovery from corrupted `codegraph.db` files (`arena/code_graph.py`).
+  - Closed dual-model symlink workspace escape in `LocalTools.resolve()`, symlink overwrite protection & `0o600` atomic backups in `api_settings_import`, JSON object enforcement (HTTP 400 vs 500) on API POST routes, FD double-close in `atomic_write_text`, non-dict `config.json` resilience, bounded `run_shell_command` output buffering, `$APPIMAGE` portable mode detection, standalone `run_server()` `_BOOT_NONCE`, GTK shutdown flush threading, Gateway tunnel fallback/deque/zombie/eviction races, and `models.py` `rank: None` sorting.
+  - Registered `arena.themes` in `arena-cli.spec`.
+- **Provider & Streaming Reliability**:
+  - Hardened `"*stream*"` observation to `POST` requests, prevented secondary requests from overwriting active streams, guarded binary XHR `responseText` reads + `finally` completion in Tencent, filtered JSON status/user-echo envelopes in Tencent & Freebuff, handled `data: [DONE]` cleanly, and fixed Tencent `getuserinfo` auth fallthrough & unscoped `.t-chat__content` user echoes.
+  - Added guest-composer auth checks (`_shows_signed_out_page`) on `stream_turn()` & `ChatGPTProvider`, fixed dead submit retry attempts 2–3 in `_submit_prompt_dom()`, re-enabled hidden-window rAF after navigation, switched `opencode.py` / `antigravity.py` from `select.select` to `selectors.DefaultSelector` (FD >= 1024 safe) with sanitized timeout errors and Antigravity SDK fallback, fixed DeepSeek fragment indexing, fixed Turbopack action-rotation `PID` reuse in `engine.py`, and fixed Google sign-in watcher leaks & blocking `_eval_on_page` calls.
+
+### Verification
+
+- Full test suite: **709 passed, 0 failed, 29 skipped** (including new `tests/test_appearance.py` and `tests/test_audit_v79_fixes.py`).
+- Static & live verification: `node --check`, `ruff`, `py_compile`, zero Cyrillic bytes in static UI assets, live browser verification across dark and light themes (`Graphite`, `Paper`, `Arctic Slate`, `Warm Dusk`), and `qwen.py` untouched.
+
+---
+
 ## Arena Desktop v7.8.0 (Native Linux)
 
 Adds **Tencent AI Studio (`https://aistudio.tencent.ai/` / Hy AI Studio)** as a native WebKitGTK provider tab (`tencent`) with live Hy4 model discovery, cookie-verified sign-in detection, `XMLHttpRequest` + `fetch` SSE streaming, and full shared workspace tools/skills/memory support.

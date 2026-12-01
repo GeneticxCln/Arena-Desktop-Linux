@@ -380,7 +380,8 @@ class GoogleEngine:
             return False
 
     def _on_closing(self, *a):
-        # Closing hides the window; the session (cookies) stays in the profile.
+        # Closing hides the window; stop any active sign-in watcher so it doesn't poll for 15m.
+        self.stop_watch()
         threading.Timer(0.15, self.hide).start()
         return False
 
@@ -1239,7 +1240,7 @@ class GoogleEngine:
             found.extend(host_pairs)
         return found
 
-    def _cookies_from_webkit_manager(self) -> list:
+    def _cookies_from_webkit_manager(self) -> Optional[list]:
         """Read Google cookies directly from WebKitGTK's CookieManager for all Google URLs.
 
         pywebview's ``window.get_cookies()`` only queries ``webview.get_uri()``,
@@ -1251,18 +1252,18 @@ class GoogleEngine:
         """
         uid = getattr(self.window, "uid", None) if self.window is not None else None
         if not uid:
-            return []
+            return None
         try:
             import gi  # type: ignore
             gi.require_version("Gtk", "3.0")
             from gi.repository import GLib  # type: ignore
             from webview.platforms import gtk as gtk_backend  # type: ignore
         except Exception:
-            return []
+            return None
         view = gtk_backend.BrowserView.instances.get(uid)
         cm = getattr(view, "cookie_manager", None) if view is not None else None
         if cm is None:
-            return []
+            return None
 
         pairs = []
         for url in self.COOKIE_URLS:
@@ -1314,7 +1315,7 @@ class GoogleEngine:
 
         try:
             webkit_pairs = self._cookies_from_webkit_manager()
-            if webkit_pairs:
+            if webkit_pairs is not None:
                 return webkit_pairs
             reader = getattr(self.window, "get_cookies", None)
             if not callable(reader):
@@ -1597,21 +1598,18 @@ class GoogleEngine:
         """
         if not self.window:
             return None
-        value = None
         runner = getattr(self.window, "evaluate_js_value", None)
-        try:
-            if runner is not None:
-                value = runner(script, timeout=5.0)
-            else:
-                value = self.window.evaluate_js(script)
-        except Exception:
-            value = None
-        if value is None:
+        if runner is not None:
             try:
-                value = self.run_script_safe(script, limit=4.0)
+                value = runner(script, timeout=5.0)
+                if value is not None:
+                    return value
             except Exception:
-                value = None
-        return value
+                pass
+        try:
+            return self.run_script_safe(script, limit=4.0)
+        except Exception:
+            return None
 
     def run_script_safe(self, script: str, limit: float = 6.0):
         """pywebview's evaluate_js with a hard ceiling on the wait.

@@ -856,11 +856,11 @@ class WebChatEngine(Provider):
                   window.__apObsUrls.push(method + ' ' + url.split('?')[0].slice(0, 120) + ' [' + ct.split(';')[0] + ']');
                 }}
               }} catch (e) {{}}
-              const matched = urlMatched || (wantAnyStream && isStream);
+              const matched = urlMatched || (wantAnyStream && method === 'POST' && isStream);
               if (matched) {{
                 const cur = window.__apObs;
-                // Do not let a non-streaming metadata POST overwrite an active streaming reply!
-                if (cur && cur.active && !cur.done && cur.isStream && !isStream) {{
+                // Do not let a non-streaming metadata POST or secondary request overwrite an active streaming reply!
+                if (cur && cur.active && !cur.done && cur.isStream && (!isStream || (Array.isArray(cur.chunks) && cur.chunks.length > 0))) {{
                   return res;
                 }}
                 const obs = {{
@@ -1464,7 +1464,7 @@ class WebChatEngine(Provider):
               btn.click();
               return true;
             }}
-            if (attempt >= 1) {{
+            if (attempt >= delays.length - 1) {{
               clickedSend = true;
               fireEnter();
               return true;
@@ -1676,6 +1676,11 @@ class WebChatEngine(Provider):
                 "open_window": True,
             }
             return
+        # Re-enable high-frequency hidden rAF after any navigation/reload.
+        try:
+            self.eval_js("(() => { window.__apRafActive = true; return '1'; })()", timeout=1.5)
+        except Exception:
+            pass
         if not self._is_login_url(origin_probe.get("href", "")):
             api_iter = self._stream_turn_api(
                 chat_id,
@@ -1722,7 +1727,8 @@ class WebChatEngine(Provider):
             }
             return
 
-        if not probe.get("has_composer") or self._is_login_url(probe.get("href", "")):
+        if not probe.get("has_composer") or self._is_login_url(probe.get("href", "")) or self._shows_signed_out_page():
+            self._signed_in_cache = False
             self.show()
             yield {
                 "type": "error",
@@ -1880,13 +1886,19 @@ class WebChatEngine(Provider):
                     if new_seq:
                         obs_seq = new_seq
                     obs_cursor = max(obs_cursor, int(obs.get("nextCursor") or obs_cursor))
+                    obs_done_marker = False
                     for raw_chunk in obs.get("chunks") or []:
                         for ev in self._parse_observed_sse_chunk(str(raw_chunk), obs_state):
+                            if ev.get("type") == "done":
+                                obs_done_marker = True
+                                continue
                             out_ev = _handle_obs_event(ev)
                             if out_ev is not None:
                                 yield out_ev
-                    if obs.get("done"):
+                    if obs.get("done") or obs_done_marker:
                         for ev in self._parse_observed_sse_chunk("", obs_state, flush=True):
+                            if ev.get("type") == "done":
+                                continue
                             out_ev = _handle_obs_event(ev)
                             if out_ev is not None:
                                 yield out_ev

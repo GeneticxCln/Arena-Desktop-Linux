@@ -73,6 +73,20 @@ class ChatGPTProvider(WebChatEngine):
         },
     )
 
+    def _shows_signed_out_page(self) -> bool:
+        """Detect ChatGPT guest composer pages (signed out despite visible textarea)."""
+        href = self.page_url()
+        if self._is_login_url(href):
+            return True
+        cookie_names = self.read_cookie_names()
+        if set(self.auth_cookie_names) & cookie_names:
+            return False
+        s_resp = self.fetch_json("/api/auth/session", timeout=3.0)
+        s_data = s_resp.get("data") if isinstance(s_resp, dict) else None
+        if isinstance(s_data, dict) and (s_data.get("user") or s_data.get("accessToken")):
+            return False
+        return True
+
     def verify(self) -> dict:
         """Verify ChatGPT sign-in without mistaking guest composer pages for signed-in accounts."""
         res = super().verify()

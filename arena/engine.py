@@ -307,9 +307,9 @@ _VOTE_JS = r"""
     } catch (e) { trace.push('token_err=' + String(e).slice(0, 60)); return null; }
   }
   function actionIdFromChunk(text) {
-    // Turbopack wraps the binding: (0,s.createServerReference)("40ab…",
+    // Turbopack wraps the binding: (0,s.createServerReference)("40ab...",
     // s.callServer,void 0,s.findSourceMapURL,"createPairwiseFeedback").
-    // Older bundles called createServerReference("40ab…", …) directly.
+    // Older bundles called createServerReference("40ab...", ...) directly.
     if (text.indexOf('createPairwiseFeedback') === -1) return null;
     var m = /createServerReference\)\("([0-9a-f]{32,64})"[^)]*?"createPairwiseFeedback"/.exec(text)
       || /createServerReference\("([0-9a-f]{32,64})"[^)]*?"createPairwiseFeedback"/.exec(text);
@@ -357,9 +357,10 @@ _VOTE_JS = r"""
   function installVote(actionId) {
     var T = globalThis.TURBOPACK;
     if (!T || Array.isArray(T) || typeof T.push !== 'function') { trace.push('turbopack=missing'); return; }
-    var PID = 987654322;
+    window.__arenaVoteSeq = (window.__arenaVoteSeq || 0) + 1;
+    var PID = 987654320 + window.__arenaVoteSeq * 2;
     try {
-      T.push(['arena-personal-vote-probe', PID, function (ctx) {
+      T.push(['arena-personal-vote-probe-' + PID, PID, function (ctx) {
         try {
           var imp = typeof ctx.i === 'function' ? ctx.i : ctx.r;
           var m = imp.call(ctx, opts.moduleId);
@@ -368,7 +369,7 @@ _VOTE_JS = r"""
           window.__arenaVote = function (args) { return ref(args); };
         } catch (e) { window.__arenaVoteErr = String(e); }
       }]);
-      T.push(['arena-personal-vote-probe', {otherChunks: [], runtimeModuleIds: [PID]}]);
+      T.push(['arena-personal-vote-probe-' + PID, {otherChunks: [], runtimeModuleIds: [PID]}]);
       trace.push('vote_probe_pushed');
     } catch (e) { trace.push('install_err=' + String(e).slice(0, 80)); }
   }
@@ -488,9 +489,10 @@ _ARCHIVE_JS = r"""
   function install(actionId) {
     var T = globalThis.TURBOPACK;
     if (!T || Array.isArray(T) || typeof T.push !== 'function') { trace.push('turbopack=missing'); return; }
-    var PID = 987654323;
+    window.__arenaArchiveSeq = (window.__arenaArchiveSeq || 0) + 1;
+    var PID = 987654321 + window.__arenaArchiveSeq * 2;
     try {
-      T.push(['arena-personal-archive-probe', PID, function (ctx) {
+      T.push(['arena-personal-archive-probe-' + PID, PID, function (ctx) {
         try {
           var imp = typeof ctx.i === 'function' ? ctx.i : ctx.r;
           var m = imp.call(ctx, opts.moduleId);
@@ -499,7 +501,7 @@ _ARCHIVE_JS = r"""
           window.__arenaArchive = function (sessionId) { return ref(sessionId); };
         } catch (e) { window.__arenaArchiveErr = String(e); }
       }]);
-      T.push(['arena-personal-archive-probe', {otherChunks: [], runtimeModuleIds: [PID]}]);
+      T.push(['arena-personal-archive-probe-' + PID, {otherChunks: [], runtimeModuleIds: [PID]}]);
       trace.push('archive_probe_pushed');
     } catch (e) { trace.push('install_err=' + String(e).slice(0, 80)); }
   }
@@ -982,7 +984,7 @@ class BrowserEngine:
     def open_login(self):
         self.login_open = True
         self._present()
-        if not self._is_arena_host(self.host):
+        if self.window and not self._is_arena_host(self.host):
             self.window.load_url(contracts.ORIGIN)
 
     def finish_login(self):
@@ -1003,7 +1005,8 @@ class BrowserEngine:
         self._abort_all_streams("arena.ai Cloudflare check started")
         self.loaded = False
         self.challenge = "cloudflare"
-        self.window.load_url(contracts.ORIGIN)
+        if self.window:
+            self.window.load_url(contracts.ORIGIN)
         self._present()
 
     def run_script(self, script: str):
@@ -1145,11 +1148,16 @@ class BrowserEngine:
         q: "queue.Queue" = queue.Queue()
         with self._lock:
             self._streams[rid] = {"q": q, "next": 0, "held": {}}
+        if not self.window:
+            self._deliver(rid, 0, "error", "engine window not ready")
+            return EngineResponse(self, rid, q, timeout)
         args = ",".join(json.dumps(a) for a in (rid, path, method or ("POST" if body is not None else "GET"),
                                                body, contracts.KEYS["v3"], v3_action or contracts.RECAPTCHA_ACTION,
                                                headers, bool(cx and body is not None), _CX_MODULE_ID))
-        run = getattr(self.window, "run_js", None) or self.window.evaluate_js
+        run = getattr(self.window, "run_js", None) or getattr(self.window, "evaluate_js", None)
         try:
+            if not callable(run):
+                raise RuntimeError("engine window has no JS runner")
             run(_FETCH_JS % args)
         except Exception as e:
             self._deliver(rid, 0, "error", f"engine script failed: {e}")

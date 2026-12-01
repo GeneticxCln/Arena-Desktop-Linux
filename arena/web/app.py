@@ -410,7 +410,7 @@ _API_TOKEN = secrets.token_urlsafe(32)
 _BOOT_NONCE: str | None = None
 _BOOT_COOKIE_NAME = "_arena_boot"
 
-APP_VERSION = "7.8.0"
+APP_VERSION = "7.9.0"
 
 # One tick of every polling loop that waits on something outside the request
 # (a question the person has to answer, a permission, a preview URL). It is a
@@ -649,9 +649,8 @@ def _find_chat_by_eval(eval_id: str) -> dict | None:
 def _delete_chat(chat_id: str) -> bool:
     if not _validate_chat_id(chat_id):
         return False
-    generating = _chat_generating(chat_id)
     with _chat_file_lock:
-        if generating:
+        if _chat_generating(chat_id):
             _deleted_chats.add(chat_id)
         for ev_k in [k for k, v in _eval_chat_index.items() if v == chat_id]:
             _eval_chat_index.pop(ev_k, None)
@@ -813,6 +812,18 @@ def index():
         elif not (c_boot and hmac.compare_digest(c_boot, nonce)):
             return "Unauthorized", 403, {"Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store"}
     page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    try:
+        from arena import themes as _themes
+        attrs, scheme = _themes.html_boot_attrs(load_config())
+        page = re.sub(r'<html\s+lang="en"[^>]*>', f'<html lang="en" {attrs}>', page, count=1)
+        page = re.sub(
+            r'<meta\s+name="color-scheme"\s+content="[^"]*">',
+            f'<meta name="color-scheme" content="{scheme}">',
+            page,
+            count=1,
+        )
+    except Exception:
+        pass
     page = page.replace("</head>", f'<meta name="api-token" content="{_API_TOKEN}">\n</head>', 1)
     resp = Response(page, status=200, mimetype="text/html")
     resp.headers["Cache-Control"] = "no-store"
@@ -2282,7 +2293,9 @@ def api_account_remove():
 
 
 _SETTINGS_ALLOWLIST = frozenset({
-    "theme", "font_size", "show_welcome", "auto_scroll", "send_on_enter",
+    "theme", "accent", "font_size", "font_family", "chat_width", "density",
+    "bg_glow", "code_wrap", "reduce_motion", "theme_sync_terminal", "google_oled_black",
+    "show_welcome", "auto_scroll", "send_on_enter",
     "workspace_dir", "default_mode", "default_modality", "model_a", "model_b",
     "sidebar_collapsed", "sound", "notifications", "check_updates", "permission_mode",
     "gateway_enabled", "gateway_auto", "gateway_servers", "gateway_workspace",
@@ -2335,6 +2348,8 @@ def api_settings():
         return jsonify(cfg)
     data = request.get_json(silent=True) or {}
     patch = {key: value for key, value in data.items() if key in _SETTINGS_ALLOWLIST}
+    from arena import themes as _themes
+    patch = _themes.normalize_appearance_patch(patch)
     if "workspace_dir" in patch:
         clean_ws, ws_err = _validate_workspace_dir(patch["workspace_dir"])
         if ws_err:
@@ -3095,13 +3110,18 @@ def api_settings_import():
     backup_dir = COOKIE_FILE.parent / "backups"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     try:
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        (backup_dir / f"settings-{stamp}.json").write_text(
-            json.dumps(_settings_bundle(include_secrets=False), ensure_ascii=False, indent=1), encoding="utf-8")
+        backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        atomic_write_text(
+            backup_dir / f"settings-{stamp}.json",
+            json.dumps(_settings_bundle(include_secrets=False), ensure_ascii=False, indent=1),
+            mode=0o600,
+        )
     except OSError as e:
         return jsonify({"error": f"Could not back up the current settings first: {e}",
                         "code": "backup_failed"}), 500
     imported_cfg = {key: value for key, value in data["config"].items() if key in _SETTINGS_ALLOWLIST}
+    from arena import themes as _themes
+    imported_cfg = _themes.normalize_appearance_patch(imported_cfg)
     if "workspace_dir" in imported_cfg:
         clean_ws, ws_err = _validate_workspace_dir(imported_cfg["workspace_dir"])
         if ws_err:
@@ -3144,15 +3164,23 @@ def api_settings_import():
     _update_config(lambda cfg: cfg.update(imported_cfg))
     try:
         if isinstance(data.get("memory_global"), str):
-            GLOBAL_MEMORY_FILE.parent.mkdir(parents=True, exist_ok=True)
-            GLOBAL_MEMORY_FILE.write_text(data["memory_global"], encoding="utf-8")
+            safe_gm = _safe_folder_file(GLOBAL_MEMORY_FILE.parent, GLOBAL_MEMORY_FILE.name)
+            if safe_gm is None:
+                return jsonify({"error": "Refusing to overwrite symlinked global memory file.", "code": "unsafe_memory"}), 400
+            safe_gm.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(safe_gm, data["memory_global"], mode=0o600)
         if isinstance(data.get("memory_global_google"), str):
-            google_mem = GLOBAL_MEMORY_FILE.with_name("memory-google.md")
-            google_mem.parent.mkdir(parents=True, exist_ok=True)
-            google_mem.write_text(data["memory_global_google"], encoding="utf-8")
+            safe_ggm = _safe_folder_file(GLOBAL_MEMORY_FILE.parent, "memory-google.md")
+            if safe_ggm is None:
+                return jsonify({"error": "Refusing to overwrite symlinked Google memory file.", "code": "unsafe_memory"}), 400
+            safe_ggm.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(safe_ggm, data["memory_global_google"], mode=0o600)
         folder = _chosen_ws()
         if folder and isinstance(data.get("memory_workspace"), str):
-            (Path(folder) / MEMORY_FILE_NAME).write_text(data["memory_workspace"], encoding="utf-8")
+            safe_wm = _safe_folder_file(folder, MEMORY_FILE_NAME)
+            if safe_wm is None:
+                return jsonify({"error": "Refusing to overwrite symlinked workspace MEMORY.md.", "code": "unsafe_memory"}), 400
+            atomic_write_text(safe_wm, data["memory_workspace"], mode=0o644)
         if sanitized_mcp is not None:
             connectors.save_config(sanitized_mcp)
     except OSError as e:
@@ -3927,9 +3955,12 @@ def _chat_export_html(data: dict) -> str:
         error = str(message.get("error") or "")
         if error:
             sections.append(f'<div class="error">{html.escape(error)}</div>')
-    css = """
-:root{color-scheme:light dark;--bg:#f4f4f1;--paper:#fff;--text:#242522;--muted:#6f716a;--line:#deded8;--soft:#f0f0eb;--code:#f4f4f0;--accent:#356b45}
-@media(prefers-color-scheme:dark){:root{--bg:#201f1e;--paper:#292827;--text:#f2f1ec;--muted:#aaa79f;--line:#41413d;--soft:#30302e;--code:#211f1e;--accent:#9fd3aa}}
+    from arena import themes as _themes
+    _exp_accent_light, _exp_accent_dark = _themes.export_accent_pair(load_config())
+    css = (
+        f":root{{color-scheme:light dark;--bg:#f4f4f1;--paper:#fff;--text:#242522;--muted:#6f716a;--line:#deded8;--soft:#f0f0eb;--code:#f4f4f0;--accent:{_exp_accent_light}}}\n"
+        f"@media(prefers-color-scheme:dark){{:root{{--bg:#201f1e;--paper:#292827;--text:#f2f1ec;--muted:#aaa79f;--line:#41413d;--soft:#30302e;--code:#211f1e;--accent:{_exp_accent_dark}}}}}\n"
+        + """
 *{box-sizing:border-box}body{margin:0;padding:40px 20px;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;line-height:1.65}
 main{max-width:860px;margin:auto;padding:42px;background:var(--paper);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 36px rgba(0,0,0,.09)}
 header{padding-bottom:22px;margin-bottom:10px;border-bottom:1px solid var(--line)}.eyebrow{margin:0 0 6px;color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
@@ -3943,6 +3974,7 @@ summary{cursor:pointer;font-weight:650}.attachments{color:var(--muted);font-size
 .error{margin:14px 0;padding:12px 14px;color:#8d2118;background:#fff0ed;border:1px solid #e0aaa3;border-radius:10px}footer{padding-top:22px;color:var(--muted);font-size:12px;text-align:center}
 @media(max-width:640px){body{padding:0}main{padding:24px 18px;border:0;border-radius:0}h1{font-size:26px}}@media print{body{padding:0;background:#fff}main{max-width:none;border:0;box-shadow:none}.message{break-inside:avoid}}
 """.strip()
+    )
     selection_html = f' · {selection}' if selection else ''
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
@@ -12420,6 +12452,11 @@ def _local_same_origin_only():
     if (request.path.startswith("/api/") and request.get_data() and not request.is_json
             and request.path != "/api/uploads"):
         return jsonify({"error": "JSON body required"}), 415
+    if (request.path.startswith("/api/") and request.is_json and request.get_data()
+            and request.path != "/api/uploads"):
+        parsed = request.get_json(silent=True)
+        if parsed is not None and not isinstance(parsed, dict):
+            return jsonify({"error": "JSON object body required"}), 400
     return None
 
 
@@ -13779,9 +13816,12 @@ def shutdown_runtime() -> dict:
 
 def run_server(port: int = 5000, open_browser: bool = True):
     """Start the Flask server and optionally open browser."""
+    global _BOOT_NONCE
+    if not _BOOT_NONCE:
+        _BOOT_NONCE = secrets.token_urlsafe(24)
     _start_automation_scheduler()
     if open_browser:
-        threading.Timer(1.0, lambda: webbrowser.open(f"http://localhost:{port}")).start()
+        threading.Timer(1.0, lambda: webbrowser.open(f"http://127.0.0.1:{port}/?boot={_BOOT_NONCE}")).start()
     try:
         app.run(host="127.0.0.1", port=port, debug=False, threaded=True)
     finally:

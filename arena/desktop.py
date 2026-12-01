@@ -275,9 +275,12 @@ class Tray:
                 except Exception:
                     self.quick_window = None
             api = _QuickAskApi(self)
+            from arena.config import load_config as _load_cfg
+            from arena import themes as _themes
             self.quick_window = webview.create_window(
-                "Quick ask - Arena Desktop", html=_QUICK_HTML, js_api=api,
-                width=560, height=200, resizable=False, on_top=True)
+                "Quick ask - Arena Desktop", html=_themes.quick_ask_html(_load_cfg()), js_api=api,
+                width=560, height=200, resizable=False, on_top=True,
+                background_color=_themes.boot_background_color(_load_cfg()))
             api._window = self.quick_window
         except Exception:
             LOG.exception("quick ask unavailable")
@@ -313,7 +316,7 @@ class Tray:
                 self.icon.stop()
         except Exception:
             pass
-        _shutdown_and_exit(0)
+        _schedule_signal_shutdown(0)
 
     def start(self) -> bool:
         try:
@@ -422,9 +425,15 @@ def main():
         except Exception:
             pass
 
-    port = int(os.environ.get("ARENA_PORT") or 0) or find_free_port()
+    try:
+        env_port = int((os.environ.get("ARENA_PORT") or "").strip() or 0)
+    except ValueError:
+        env_port = 0
+    port = env_port if 1 <= env_port <= 65535 else find_free_port()
     threading.Thread(target=start_flask, args=(port,), daemon=True).start()
-    wait_port(port)
+    if not wait_port(port):
+        LOG.error("local Flask server failed to start on 127.0.0.1:%s", port)
+        _shutdown_and_exit(1)
     try:
         deep_links.write_instance(port, instance_token)
     except Exception:
@@ -454,8 +463,10 @@ def main():
     if query:
         start_url += "?" + urllib.parse.urlencode(query)
     bridge = JsBridge()
+    from arena import themes as _themes
+    _boot_bg = _themes.boot_background_color(cfg)
     main_win = webview.create_window("Arena Desktop", start_url, width=1280, height=840,
-                                     min_size=(860, 600), background_color="#242422", text_select=True,
+                                     min_size=(860, 600), background_color=_boot_bg, text_select=True,
                                      js_api=bridge, hidden=background)
     bridge._window = main_win
     engine_win = webview.create_window("arena.ai - Arena Desktop", contracts.ORIGIN, width=1000, height=760, x=120, y=120,
@@ -497,7 +508,7 @@ def main():
                                            "get_cookies"])
         except Exception:
             LOG.exception("could not trace %s", label)
-    main_win.events.closed += lambda *a: _shutdown_and_exit(0)
+    main_win.events.closed += lambda *a: _schedule_signal_shutdown(0)
     tray = None
     tray_started = False
     if cfg.get("tray_enabled") or background:

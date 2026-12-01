@@ -175,17 +175,25 @@ def sync_models(cookie: str | None = None, force: bool = False,
     seen = set()
 
     if isinstance(raw_catalog, dict):
-        for key in ("arenas", "data", "catalog", "blocks", "models"):
-            if isinstance(raw_catalog.get(key), list):
-                raw_catalog = raw_catalog[key]
-                break
+        if isinstance(raw_catalog.get("models"), list) and not any(
+            isinstance(raw_catalog.get(k), list) for k in ("arenas", "data", "catalog", "blocks")
+        ):
+            raw_catalog = [{"arena": "text", "models": raw_catalog["models"]}]
         else:
-            raw_catalog = []
+            for key in ("arenas", "data", "catalog", "blocks"):
+                if isinstance(raw_catalog.get(key), list):
+                    raw_catalog = raw_catalog[key]
+                    break
+            else:
+                raw_catalog = []
     for arena_block in raw_catalog or []:
         if not isinstance(arena_block, dict):
             continue
         arena_name = arena_block.get("arena", "text")
-        for m in arena_block.get("models", []):
+        block_models = arena_block.get("models")
+        if not isinstance(block_models, list):
+            continue
+        for m in block_models:
             m_id = m.get("id")
             if not m_id:
                 continue
@@ -279,7 +287,10 @@ def fetch_models(cookie: str | None = None) -> list[dict[str, Any]]:
 def get_popular_models(all_models: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Sort text/code models by performance rank for quick selection."""
     selectable = [m for m in all_models if m.get("arena") in ("text", "code") and m.get("user_selectable")]
-    return sorted(selectable, key=lambda x: (x.get("rank") is None, x.get("rank", 9999), x.get("name", "")))
+    return sorted(
+        selectable,
+        key=lambda x: (x.get("rank") is None, x.get("rank") if x.get("rank") is not None else 9999, x.get("name", "")),
+    )
 
 
 def _capability_maps(model: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -489,8 +500,15 @@ def get_models_for_modality(all_models: list[dict[str, Any]], modality: str = "c
             matches.append(model)
 
     # Max first in its one legal picker (Direct + Text), then rank/name.
-    return sorted(matches, key=lambda x: (not x.get("is_router"), x.get("rank") is None,
-                                          x.get("rank", 9999), x.get("name", "")))
+    return sorted(
+        matches,
+        key=lambda x: (
+            not x.get("is_router"),
+            x.get("rank") is None,
+            x.get("rank") if x.get("rank") is not None else 9999,
+            x.get("name", ""),
+        ),
+    )
 
 
 def check_model_capability(model: dict[str, Any], modality: str, mode: str = "direct") -> bool:

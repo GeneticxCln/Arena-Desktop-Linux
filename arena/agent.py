@@ -506,9 +506,11 @@ def run_shell_command(cmd: str, cwd, stop_event=None) -> str:
     out_chunks: list[str] = []
     err_chunks: list[str] = []
     state = {"last": time.time()}
+    _MAX_PUMP_CHARS = 1_500_000
 
     def pump(stream, sink):
         dec = codecs.getincrementaldecoder("utf-8")("replace")
+        total = 0
         try:
             fd = stream.fileno()
             while True:
@@ -518,6 +520,9 @@ def run_shell_command(cmd: str, cwd, stop_event=None) -> str:
                 text = dec.decode(raw, final=False)
                 if text:
                     sink.append(text)
+                    total += len(text)
+                    while total > _MAX_PUMP_CHARS and len(sink) > 1:
+                        total -= len(sink.pop(0))
                 state["last"] = time.time()
             tail = dec.decode(b"", final=True)
             if tail:
@@ -660,7 +665,14 @@ class LocalTools:
                 if not db.is_file():
                     return
                 g = self._graph()
-            rel = self._rel(target)
+            rel = None
+            if self.out is not None:
+                try:
+                    rel = target.resolve().relative_to(self.out.resolve()).as_posix()
+                except ValueError:
+                    rel = None
+            if not rel:
+                rel = self._rel(target)
             if rel and rel != ".":
                 g.update_file(rel)
         except Exception:
@@ -690,7 +702,12 @@ class LocalTools:
             inside = False
         own = self._own(target) if inside else None
         if own is not None and (write or own.is_file()):
-            return own, True
+            own_resolved = own.resolve()
+            out_root = self.out.resolve() if self.out is not None else None
+            own_inside = out_root is not None and (own_resolved == out_root or out_root in own_resolved.parents)
+            if write and own_inside and self._is_protected_write_path(own_resolved):
+                own_inside = False
+            return own_resolved, own_inside
         return target, inside
 
     def _own(self, target: Path):

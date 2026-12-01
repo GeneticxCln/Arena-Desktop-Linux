@@ -552,13 +552,18 @@ class FreebuffProvider(WebChatEngine):
 
             if s.startswith("data:"):
                 s = s[5:].strip()
-            if not s or s == "[DONE]":
+            if not s:
+                continue
+            if s == "[DONE]":
+                events.append({"type": "done"})
                 continue
             try:
                 pkt = json.loads(s)
             except Exception:
                 continue
             if not isinstance(pkt, dict):
+                continue
+            if str(pkt.get("role") or "").lower() == "user":
                 continue
 
             ptype = str(pkt.get("type") or "").lower()
@@ -593,12 +598,18 @@ class FreebuffProvider(WebChatEngine):
                     if isinstance(c, str) and c:
                         events.append({"type": "text", "text": c})
                 continue
-            # 5. Generic nested data / cumulative text fallback
+            # 5. Generic nested data / cumulative text fallback (skip user/status metadata)
             inner = pkt.get("data") if isinstance(pkt.get("data"), dict) else pkt
-            if isinstance(inner, dict):
+            if isinstance(inner, dict) and str(inner.get("role") or "").lower() != "user":
                 if isinstance(inner.get("delta"), str) and inner["delta"]:
                     events.append({"type": "text", "text": inner["delta"]})
-                elif isinstance(inner.get("text"), str) and inner["text"] and ptype not in ("error", "finish", "done", "status"):
+                elif (
+                    isinstance(inner.get("text"), str)
+                    and inner["text"]
+                    and ptype not in ("error", "finish", "done", "status", "message", "thread")
+                    and "code" not in pkt
+                    and "threadId" not in inner
+                ):
                     events.append({"type": "text", "text": inner["text"]})
         state["buf"] = "" if flush else buf
         return events

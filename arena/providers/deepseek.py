@@ -287,11 +287,7 @@ class DeepSeekProvider(WebChatEngine):
                     if not isinstance(item, dict):
                         continue
                     itype = str(item.get("type") or "").upper()
-                    fidx = item.get("id")
-                    if isinstance(fidx, int) and fidx >= 0:
-                        frag_idx = fidx - 1 if fidx >= 1 and 0 not in frag_types and base_idx == 0 and offset == 0 else offset + base_idx
-                    else:
-                        frag_idx = offset + base_idx
+                    frag_idx = offset + base_idx
                     if itype:
                         frag_types[frag_idx] = itype
                     icontent = item.get("content")

@@ -17,6 +17,12 @@ def _config_dir() -> Path:
     running from source) keeps all data in ./data beside it; otherwise the
     per-user folder is used, as always."""
     roots = []
+    appimage = (os.environ.get("APPIMAGE") or "").strip()
+    if appimage:
+        try:
+            roots.append(Path(appimage).resolve().parent)
+        except OSError:
+            pass
     if getattr(sys, "frozen", False):
         roots.append(Path(sys.executable).resolve().parent)
     roots.append(Path(__file__).resolve().parent.parent)
@@ -74,14 +80,17 @@ def atomic_write_text(path: Path, text: str, mode: int = 0o600) -> None:
     try:
         fd = os.open(str(tmp), flags, mode)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(text)
+            fh = os.fdopen(fd, "w", encoding="utf-8")
+            fd = -1  # fh now owns the descriptor and will close it
         except BaseException:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
             raise
+        with fh:
+            fh.write(text)
         restrict_permissions(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
@@ -106,7 +115,8 @@ def load_config() -> Dict[str, Any]:
         if not CONFIG_FILE.exists():
             return {}
         try:
-            return json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
         except Exception:
             return {}
 
@@ -211,8 +221,9 @@ def get_settings() -> Dict[str, Any]:
     """Get merged settings (defaults + user overrides)."""
     cfg = load_config()
     settings = dict(DEFAULT_SETTINGS)
-    if "settings" in cfg:
-        settings.update(cfg["settings"])
+    raw = cfg.get("settings")
+    if isinstance(raw, dict):
+        settings.update(raw)
     return settings
 
 

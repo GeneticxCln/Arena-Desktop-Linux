@@ -254,6 +254,22 @@ class PtySession:
             for q in subs:
                 _queue_force_put(q, event)
 
+    def _signal_pgrp(self, sig: int) -> None:
+        """Send signal to the child process group only when distinct from Arena Desktop's own pgrp."""
+        if self.proc.poll() is not None:
+            return
+        try:
+            pgid = os.getpgid(self.proc.pid)
+        except OSError:
+            return
+        if pgid != os.getpgrp():
+            os.killpg(pgid, sig)
+        else:
+            if sig == signal.SIGKILL:
+                self.proc.kill()
+            else:
+                self.proc.send_signal(sig)
+
     def _reap_process(self) -> int:
         """Ensure the child shell is reaped (no zombies) and return its exit code."""
         rc = self.proc.poll()
@@ -265,8 +281,7 @@ class PtySession:
             pass
         if self.closed:
             try:
-                pgid = os.getpgid(self.proc.pid)
-                os.killpg(pgid, signal.SIGKILL)
+                self._signal_pgrp(signal.SIGKILL)
             except Exception:
                 try:
                     self.proc.kill()
@@ -409,7 +424,7 @@ class PtySession:
             _set_pty_winsize(fd, self.cols, self.rows)
         try:
             if self.proc.poll() is None:
-                os.killpg(os.getpgid(self.proc.pid), signal.SIGWINCH)
+                self._signal_pgrp(signal.SIGWINCH)
         except Exception:
             pass
         return True
@@ -457,16 +472,15 @@ class PtySession:
             self.closed = True
         try:
             if self.proc.poll() is None:
-                pgid = os.getpgid(self.proc.pid)
-                os.killpg(pgid, signal.SIGHUP)
+                self._signal_pgrp(signal.SIGHUP)
                 try:
                     self.proc.wait(timeout=0.5)
                 except subprocess.TimeoutExpired:
-                    os.killpg(pgid, signal.SIGTERM)
+                    self._signal_pgrp(signal.SIGTERM)
                     try:
                         self.proc.wait(timeout=0.5)
                     except subprocess.TimeoutExpired:
-                        os.killpg(pgid, signal.SIGKILL)
+                        self._signal_pgrp(signal.SIGKILL)
                         try:
                             self.proc.wait(timeout=1.0)
                         except subprocess.TimeoutExpired:
@@ -479,8 +493,9 @@ class PtySession:
             except Exception:
                 pass
         # Let _read_loop exit and close master_fd safely so select() never races with os.close()
-        if self._reader_done.wait(timeout=6.0):
-            self._close_fd()
+        if not self._reader_done.wait(timeout=6.0):
+            LOG.debug("terminal %s reader did not finish within 6s; forcing fd close", self.id)
+        self._close_fd()
         with self._lock:
             subs = list(self._subscribers)
             for q in subs:
@@ -494,6 +509,7 @@ class TerminalManager:
         self._lock = threading.Lock()
         self._sessions: Dict[str, PtySession] = {}
         self._pending: int = 0
+        self._shutdown_gen: int = 0
 
     def list(self) -> List[dict]:
         with self._lock:
@@ -514,6 +530,7 @@ class TerminalManager:
     ) -> PtySession:
         to_close: list[PtySession] = []
         with self._lock:
+            start_gen = self._shutdown_gen
             if len(self._sessions) + self._pending >= MAX_SESSIONS:
                 dead = [sid for sid, s in self._sessions.items() if not s.alive]
                 for sid in dead:
@@ -537,7 +554,14 @@ class TerminalManager:
             raise
         with self._lock:
             self._pending = max(0, self._pending - 1)
-            self._sessions[sid] = sess
+            if self._shutdown_gen != start_gen:
+                abort_sess = sess
+            else:
+                abort_sess = None
+                self._sessions[sid] = sess
+        if abort_sess is not None:
+            abort_sess.close()
+            raise RuntimeError("Terminal manager is shutting down.")
         return sess
 
     def close(self, session_id: str) -> bool:
@@ -550,6 +574,7 @@ class TerminalManager:
 
     def shutdown_all(self) -> int:
         with self._lock:
+            self._shutdown_gen += 1
             sessions = list(self._sessions.values())
             self._sessions.clear()
         for sess in sessions:

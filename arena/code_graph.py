@@ -1306,14 +1306,40 @@ class CodeGraph:
 
     # -- low-level SQLite lifecycle ----------------------------------------
 
+    def _unlink_db_files(self) -> None:
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(str(self.db_path) + suffix)
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                pass
+
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = NORMAL")
-        return conn
+        for attempt in range(2):
+            conn = sqlite3.connect(str(self.db_path), timeout=10.0)
+            try:
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA foreign_keys = ON")
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = NORMAL")
+                return conn
+            except sqlite3.DatabaseError:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                if attempt == 0:
+                    self._unlink_db_files()
+                    continue
+                raise
+            except BaseException:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                raise
+        raise sqlite3.DatabaseError("Failed to initialize codegraph.db")
 
     def _ensure_schema(self, conn: sqlite3.Connection) -> bool:
         """Ensure schema exists and matches current version; returns True if DB was reset."""
@@ -1322,7 +1348,7 @@ class CodeGraph:
             ext = conn.execute("SELECT value FROM meta WHERE key = 'extractor_version'").fetchone()
             if row and ext and row["value"] == SCHEMA_VERSION and ext["value"] == EXTRACTOR_VERSION:
                 return False
-        except sqlite3.OperationalError:
+        except sqlite3.DatabaseError:
             pass
         conn.executescript(
             "DROP TABLE IF EXISTS file_refs; DROP TABLE IF EXISTS edges; "
@@ -1491,9 +1517,21 @@ class CodeGraph:
                     old_names = {
                         r["name"] for r in conn.execute("SELECT name FROM nodes WHERE file_path = ?", (rel,)).fetchall()
                     }
+                    # Collect files with incoming edges pointing into `rel` BEFORE
+                    # DELETE FROM files cascades and removes those edges.
+                    incoming_files = {
+                        r["file_path"]
+                        for r in conn.execute(
+                            "SELECT DISTINCT n.file_path FROM edges e "
+                            "JOIN nodes n ON n.id = e.src_id "
+                            "WHERE e.dst_id IN (SELECT id FROM nodes WHERE file_path = ?)",
+                            (rel,),
+                        ).fetchall()
+                    }
                     new_sig = parsed.binding_signature()
                     self._upsert_parsed_file(conn, parsed, st.st_mtime_ns, sha, new_sig)
                     changed_paths.append(rel)
+                    changed_paths.extend(f for f in incoming_files if f != rel)
                     if prev is None or prev[2] != new_sig:
                         new_names = {s.name for s in parsed.symbols}
                         changed_binding_names |= (old_names | new_names)
@@ -1541,9 +1579,17 @@ class CodeGraph:
                 old_names = {
                     r["name"] for r in conn.execute("SELECT name FROM nodes WHERE file_path = ?", (rel,)).fetchall()
                 }
+                re_resolve: set[str] = {
+                    r["file_path"]
+                    for r in conn.execute(
+                        "SELECT DISTINCT n.file_path FROM edges e "
+                        "JOIN nodes n ON n.id = e.src_id "
+                        "WHERE e.dst_id IN (SELECT id FROM nodes WHERE file_path = ?)",
+                        (rel,),
+                    ).fetchall()
+                }
                 affected_names = set(old_names)
                 affected_stems = {self._import_stem(rel)}
-                re_resolve: set[str] = set()
 
                 if abs_path is None:
                     conn.execute("DELETE FROM files WHERE path = ?", (rel,))

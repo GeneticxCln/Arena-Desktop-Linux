@@ -201,11 +201,12 @@ class GatewayManager:
         with self._start_lock:
             with self._lock:
                 calls_copy = list(reversed(self._calls))
+                tunnel_log_copy = list(self._tunnel_log)
             out = {
                 "state": self._state, "url": self._url, "servers": list(self._servers),
                 "started_at": self._created or None, "expires_at": self._expires or None,
                 "error": self._last_error, "calls": calls_copy,
-                "tunnel_log": list(self._tunnel_log),
+                "tunnel_log": tunnel_log_copy,
                 "tunnel_protocol": self._tunnel_protocol,
                 "cloudflared": self._cf_path,
                 "used_fallback": self._used_fallback,
@@ -333,6 +334,7 @@ class GatewayManager:
             except Exception:
                 try:
                     proc.kill()
+                    proc.wait(timeout=2)
                 except Exception:
                     pass
         if self._http is not None:
@@ -381,7 +383,8 @@ class GatewayManager:
                 if self._token:
                     clean = clean.replace(self._token, "***")
                 if clean.strip():
-                    self._tunnel_log.append(clean[-500:])
+                    with self._lock:
+                        self._tunnel_log.append(clean[-500:])
                 with self._start_lock:
                     if generation != self._generation or not self._running:
                         return
@@ -539,7 +542,7 @@ class GatewayManager:
                     healthy = resp.status == 200 and payload.get("ok") is True and payload.get("service") == "arena-desktop-gateway"
                 if healthy:
                     with self._start_lock:
-                        if generation != self._generation or not self._running:
+                        if generation != self._generation or not self._running or self._url != url or self._state != "starting":
                             return
                         self._state = "on"
                         self._last_error = None
@@ -652,9 +655,16 @@ class GatewayManager:
             self._jobs[job_id] = job
             self._job_events[job_id] = threading.Event()
             while len(self._jobs) > 50:
-                oldest = next(iter(self._jobs))
-                self._jobs.pop(oldest, None)
-                self._job_events.pop(oldest, None)
+                victim = next(
+                    (jid for jid, j in self._jobs.items() if j.get("status") not in ("queued", "running")),
+                    None,
+                )
+                if victim is None:
+                    break
+                self._jobs.pop(victim, None)
+                ev = self._job_events.pop(victim, None)
+                if ev is not None:
+                    ev.set()
         with self._job_cv:
             self._job_queue.append((job, clean_steps))
             self._job_cv.notify()

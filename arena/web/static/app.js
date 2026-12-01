@@ -87,6 +87,7 @@
     compress: '<path d="M9.5 3.5 4 9M4 4.8V9h4.2M14.5 3.5 20 9M20 4.8V9h-4.2M9.5 20.5 4 15M4 19.2V15h4.2M14.5 20.5 20 15M20 19.2V15h-4.2"/>',
     paperclip: '<path d="m21.4 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
     eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/>',
+    palette: '<path d="M12 3a9 9 0 0 0 0 18h1.4a2.3 2.3 0 0 0 2.3-2.3c0-.6-.24-1.15-.62-1.56-.36-.39-.58-.9-.58-1.44 0-1.1.9-2 2-2h1.2A3.3 3.3 0 0 0 21 10.4C21 6.2 16.97 3 12 3Z"/><circle cx="7.5" cy="11.5" r="1"/><circle cx="10.2" cy="7.8" r="1"/><circle cx="14.5" cy="7.8" r="1"/><circle cx="16.8" cy="11" r="1"/>',
     'file-check': '<path d="M7 3.5h7l4 4V20H7z"/><path d="M14 3.5V8h4M9.5 13.5l1.8 1.8 3.2-3.4"/>'
   };
 
@@ -138,7 +139,13 @@
       if (key === 'class' || key === 'className') node.className = String(value);
       else if (key === 'text') node.textContent = String(value);
       else if (key === 'value' && tag === 'textarea') node.value = String(value);
-      else if (key === 'style' && typeof value === 'object') Object.assign(node.style, value);
+      else if (key === 'style' && typeof value === 'object') {
+        for (const [sk, sv] of Object.entries(value)) {
+          if (sv === null || sv === undefined) continue;
+          if (sk.startsWith('--')) node.style.setProperty(sk, String(sv));
+          else node.style[sk] = sv;
+        }
+      }
       else if (key === 'dataset' && typeof value === 'object') Object.assign(node.dataset, value);
       else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2).toLowerCase(), value);
       else if (value === true) node.setAttribute(key, '');
@@ -435,6 +442,11 @@
     if (!focusable.length) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
+    if (!container.contains(document.activeElement)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+      return;
+    }
     if (event.shiftKey && document.activeElement === first) {
       event.preventDefault();
       last.focus();
@@ -1229,7 +1241,7 @@
         permission_mode: demoStore.permissionMode,
         workspace: demoStore.workspace,
         workspace_chosen: true,
-        app_version: '7.8.0',
+        app_version: '7.9.0',
         pending_permissions: demoStore.pendingPermissions.length,
         demo: true
       };
@@ -2134,6 +2146,19 @@ You can start with a more structured option: one script, short captions, and a c
     memoryData: null,
     updateInfo: null,
     appSettings: null,
+    appearance: {
+      theme: 'graphite',
+      accent: 'default',
+      font_size: 'default',
+      font_family: 'sans',
+      chat_width: 'standard',
+      density: 'comfortable',
+      bg_glow: true,
+      code_wrap: false,
+      reduce_motion: false,
+      theme_sync_terminal: true,
+      google_oled_black: true
+    },
     workspaces: [{ id: 'general', name: 'General', path: '', builtin: true, chat_count: 0 }],
     activeWorkspaceId: 'general',
     activeWorkspacePath: '',
@@ -2269,6 +2294,207 @@ You can start with a more structured option: one script, short captions, and a c
 
   const API = DEMO ? demoApi : liveApi;
   const els = {};
+
+  /* ---------------------------------------------------------------------- */
+  /* Appearance & Theme System                                              */
+  /* ---------------------------------------------------------------------- */
+  const APPEARANCE_STORAGE_KEY = 'arenaDesktop.appearance.v1';
+  const APPEARANCE_DEFAULTS = Object.freeze({
+    theme: 'graphite',
+    accent: 'default',
+    font_size: 'default',
+    font_family: 'sans',
+    chat_width: 'standard',
+    density: 'comfortable',
+    bg_glow: true,
+    code_wrap: false,
+    reduce_motion: false,
+    theme_sync_terminal: true,
+    google_oled_black: true
+  });
+
+  const THEME_ALIASES = Object.freeze({ dark: 'graphite', light: 'paper' });
+  const LIGHT_THEME_IDS = new Set(['paper', 'latte']);
+
+  const THEME_CATALOG = Object.freeze([
+    {
+      id: 'system', name: 'System', kind: 'Auto', tagline: 'Follows your desktop light or dark preference',
+      system: true,
+      preview: { bg: '#262624', sidebar: '#211f1e', surface: '#353532', text: '#f5f4f0', muted: '#a7a49e', accent: '#f2efe9', line: '#403f3c' },
+      previewLight: { bg: '#f7f6f2', sidebar: '#efede7', surface: '#ffffff', text: '#1f1e1b', muted: '#68645d', accent: '#22211d', line: '#dcd8cf' }
+    },
+    {
+      id: 'graphite', name: 'Graphite', kind: 'Dark', tagline: 'Warm neutral charcoal (default)',
+      preview: { bg: '#262624', sidebar: '#211f1e', surface: '#353532', text: '#f5f4f0', muted: '#a7a49e', accent: '#f2efe9', line: '#403f3c' }
+    },
+    {
+      id: 'paper', name: 'Paper', kind: 'Light', tagline: 'Crisp warm alabaster light theme',
+      preview: { bg: '#f7f6f2', sidebar: '#efede7', surface: '#ffffff', text: '#1f1e1b', muted: '#68645d', accent: '#22211d', line: '#dcd8cf' }
+    },
+    {
+      id: 'midnight', name: 'Midnight', kind: 'Dark', tagline: 'Deep OLED blue-black developer canvas',
+      preview: { bg: '#0d1117', sidebar: '#090c10', surface: '#161b22', text: '#e6edf3', muted: '#8b949e', accent: '#58a6ff', line: '#28303b' }
+    },
+    {
+      id: 'forest', name: 'Deep Moss', kind: 'Dark', tagline: 'Classic Arena sage and emerald dark',
+      preview: { bg: '#19201c', sidebar: '#141a16', surface: '#212a25', text: '#ecf3ee', muted: '#93a499', accent: '#a6dfb4', line: '#313f37' }
+    },
+    {
+      id: 'nord', name: 'Arctic Slate', kind: 'Dark', tagline: 'Cool low-glare Nordic slate tones',
+      preview: { bg: '#242933', sidebar: '#1e232c', surface: '#2e3440', text: '#eceff4', muted: '#9aa5b8', accent: '#88c0d0', line: '#3f4758' }
+    },
+    {
+      id: 'dusk', name: 'Warm Dusk', kind: 'Dark', tagline: 'Soft twilight plum and rose gold',
+      preview: { bg: '#1b1824', sidebar: '#16131f', surface: '#242030', text: '#f0ebf8', muted: '#9f96b4', accent: '#ebbcba', line: '#383249' }
+    },
+    {
+      id: 'latte', name: 'Cool Mist', kind: 'Light', tagline: 'Clean daylight slate for code sessions',
+      preview: { bg: '#f4f6f9', sidebar: '#eaeef4', surface: '#ffffff', text: '#18202c', muted: '#5d6b7e', accent: '#2563eb', line: '#d4dce7' }
+    }
+  ]);
+
+  const ACCENT_CATALOG = Object.freeze([
+    { id: 'default', label: 'Default', dark: '#f2efe9', light: '#22211d' },
+    { id: 'emerald', label: 'Emerald', dark: '#52d681', light: '#15803d' },
+    { id: 'blue', label: 'Blue', dark: '#60a5fa', light: '#2563eb' },
+    { id: 'violet', label: 'Violet', dark: '#a78bfa', light: '#7c3aed' },
+    { id: 'amber', label: 'Amber', dark: '#fbbf24', light: '#b45309' },
+    { id: 'rose', label: 'Rose', dark: '#fb7185', light: '#e11d48' },
+    { id: 'teal', label: 'Teal', dark: '#2dd4bf', light: '#0f766e' }
+  ]);
+
+  const VALID_THEME_IDS = new Set(THEME_CATALOG.map((t) => t.id));
+  const VALID_ACCENT_IDS = new Set(ACCENT_CATALOG.map((a) => a.id));
+  const VALID_FONT_SIZES = new Set(['compact', 'default', 'comfortable', 'large']);
+  const VALID_FONT_FAMILIES = new Set(['sans', 'serif', 'mono']);
+  const VALID_CHAT_WIDTHS = new Set(['focused', 'standard', 'wide', 'full']);
+  const VALID_DENSITIES = new Set(['compact', 'comfortable', 'spacious']);
+
+  const _systemLightMq = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-color-scheme: light)')
+    : null;
+
+  function normalizeAppearance(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const out = { ...APPEARANCE_DEFAULTS };
+    const rawTheme = String(src.theme ?? out.theme).trim().toLowerCase();
+    const mappedTheme = THEME_ALIASES[rawTheme] || rawTheme;
+    out.theme = VALID_THEME_IDS.has(mappedTheme) ? mappedTheme : APPEARANCE_DEFAULTS.theme;
+
+    const rawAccent = String(src.accent ?? out.accent).trim().toLowerCase();
+    out.accent = VALID_ACCENT_IDS.has(rawAccent) ? rawAccent : APPEARANCE_DEFAULTS.accent;
+
+    const fsRaw = String(src.font_size ?? out.font_size).trim().toLowerCase().replace(/px$/, '');
+    const fsNumMap = { '12': 'compact', '13': 'compact', '14': 'default', '15': 'comfortable', '16': 'large', '17': 'large', '18': 'large' };
+    const fsNorm = fsNumMap[fsRaw] || fsRaw;
+    out.font_size = VALID_FONT_SIZES.has(fsNorm) ? fsNorm : APPEARANCE_DEFAULTS.font_size;
+
+    const ff = String(src.font_family ?? out.font_family).trim().toLowerCase();
+    out.font_family = VALID_FONT_FAMILIES.has(ff) ? ff : APPEARANCE_DEFAULTS.font_family;
+
+    const cw = String(src.chat_width ?? out.chat_width).trim().toLowerCase();
+    out.chat_width = VALID_CHAT_WIDTHS.has(cw) ? cw : APPEARANCE_DEFAULTS.chat_width;
+
+    const dn = String(src.density ?? out.density).trim().toLowerCase();
+    out.density = VALID_DENSITIES.has(dn) ? dn : APPEARANCE_DEFAULTS.density;
+
+    ['bg_glow', 'code_wrap', 'reduce_motion', 'theme_sync_terminal', 'google_oled_black'].forEach((k) => {
+      if (typeof src[k] === 'boolean') out[k] = src[k];
+    });
+    return out;
+  }
+
+  function resolveEffectiveTheme(themePref = state.appearance.theme) {
+    if (themePref === 'system') {
+      return _systemLightMq?.matches ? 'paper' : 'graphite';
+    }
+    return VALID_THEME_IDS.has(themePref) ? themePref : 'graphite';
+  }
+
+  function applyAppearance(next = state.appearance) {
+    const cfg = normalizeAppearance(next);
+    state.appearance = cfg;
+    const effective = resolveEffectiveTheme(cfg.theme);
+    const isLight = LIGHT_THEME_IDS.has(effective);
+    const html = document.documentElement;
+    html.setAttribute('data-theme', effective);
+    html.setAttribute('data-theme-pref', cfg.theme);
+    html.setAttribute('data-accent', cfg.accent);
+    html.setAttribute('data-font-size', cfg.font_size);
+    html.setAttribute('data-font-family', cfg.font_family);
+    html.setAttribute('data-chat-width', cfg.chat_width);
+    html.setAttribute('data-density', cfg.density);
+    html.setAttribute('data-bg-glow', cfg.bg_glow ? 'on' : 'off');
+    html.setAttribute('data-code-wrap', cfg.code_wrap ? 'on' : 'off');
+    html.setAttribute('data-reduce-motion', cfg.reduce_motion ? 'true' : 'false');
+    html.setAttribute('data-terminal-sync', cfg.theme_sync_terminal ? 'on' : 'off');
+    html.setAttribute('data-google-oled', cfg.google_oled_black ? 'on' : 'off');
+    const metaScheme = document.querySelector('meta[name="color-scheme"]');
+    if (metaScheme) metaScheme.setAttribute('content', isLight ? 'light' : 'dark');
+    try { localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(cfg)); } catch { /* storage unavailable */ }
+    if (typeof syncTerminalAppearance === 'function') syncTerminalAppearance();
+  }
+
+  let appearanceEpoch = 0;
+
+  function restoreAppearanceFromCache() {
+    const html = document.documentElement;
+    const fromDom = {
+      theme: html.getAttribute('data-theme-pref') || html.getAttribute('data-theme') || APPEARANCE_DEFAULTS.theme,
+      accent: html.getAttribute('data-accent') || APPEARANCE_DEFAULTS.accent,
+      font_size: html.getAttribute('data-font-size') || APPEARANCE_DEFAULTS.font_size,
+      font_family: html.getAttribute('data-font-family') || APPEARANCE_DEFAULTS.font_family,
+      chat_width: html.getAttribute('data-chat-width') || APPEARANCE_DEFAULTS.chat_width,
+      density: html.getAttribute('data-density') || APPEARANCE_DEFAULTS.density,
+      bg_glow: html.getAttribute('data-bg-glow') !== 'off',
+      code_wrap: html.getAttribute('data-code-wrap') === 'on',
+      reduce_motion: html.getAttribute('data-reduce-motion') === 'true',
+      theme_sync_terminal: html.getAttribute('data-terminal-sync') !== 'off',
+      google_oled_black: html.getAttribute('data-google-oled') !== 'off'
+    };
+    let merged = fromDom;
+    if (DEMO) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY) || 'null');
+        if (cached && typeof cached === 'object') merged = { ...fromDom, ...cached };
+      } catch { /* ignore */ }
+    }
+    applyAppearance(merged);
+  }
+
+  async function saveAppearance(patch) {
+    appearanceEpoch += 1;
+    const next = normalizeAppearance({ ...state.appearance, ...(patch || {}) });
+    applyAppearance(next);
+    state.appSettings = { ...(state.appSettings || {}), ...next };
+    if (state.settingsTab === 'appearance') state.settingsRerender?.();
+    const payload = {};
+    Object.keys(patch || {}).forEach((k) => {
+      if (k in APPEARANCE_DEFAULTS) payload[k] = next[k];
+    });
+    if (Object.keys(payload).length) {
+      try { await API.saveSettings(payload); } catch { /* local cache remains active */ }
+    }
+  }
+
+  async function resetAppearance() {
+    await saveAppearance({ ...APPEARANCE_DEFAULTS });
+    toast('Appearance restored to defaults.', 'info', 'Appearance');
+  }
+
+  if (_systemLightMq) {
+    const onSystemThemeChange = () => {
+      if (state.appearance.theme === 'system') {
+        applyAppearance(state.appearance);
+        if (state.settingsTab === 'appearance') state.settingsRerender?.();
+      }
+    };
+    if (typeof _systemLightMq.addEventListener === 'function') {
+      _systemLightMq.addEventListener('change', onSystemThemeChange);
+    } else if (typeof _systemLightMq.addListener === 'function') {
+      _systemLightMq.addListener(onSystemThemeChange);
+    }
+  }
 
   const UNREAD_DONE_KEY = 'arenaDesktop.unreadDone.v1';
   function loadUnreadDone() {
@@ -3214,6 +3440,7 @@ You can start with a more structured option: one script, short captions, and a c
     state.memoryData = null;
     state.skillsData = null;
     state.settingsHydrateEpoch = (state.settingsHydrateEpoch || 0) + 1;
+    void loadLayoutSettings();
     toast('Settings imported. Restart the app if the folder or tray setting changed.', 'success', 'Settings');
   }
 
@@ -4729,11 +4956,15 @@ You can start with a more structured option: one script, short captions, and a c
     }
   }
 
+  let workspaceSwitchSeq = 0;
+
   async function switchWorkspace(wsId) {
     if (!wsId) return;
+    const seq = ++workspaceSwitchSeq;
     setNewTabMenuOpen(false);
     try {
       const data = await API.switchWorkspace(wsId);
+      if (seq !== workspaceSwitchSeq) return;
       applyWorkspacesPayload(data);
       state.workspacePanelRoot = '';
       resetWorkspaceTree();
@@ -4749,6 +4980,7 @@ You can start with a more structured option: one script, short captions, and a c
         _resetEmptyWorkspaceView();
       }
     } catch (error) {
+      if (seq !== workspaceSwitchSeq) return;
       toast(errorMessage(error), 'error', 'Workspace');
     }
   }
@@ -10686,6 +10918,12 @@ You can start with a more structured option: one script, short captions, and a c
           run: () => setWorkspaceSync(!state.directTools)
         },
         {
+          key: 'action:appearance', icon: 'palette', title: 'Appearance & Themes',
+          detail: 'Switch themes, accent color, font size, reading width and density',
+          keywords: 'theme dark light paper midnight nord forest dusk latte accent font appearance color',
+          run: () => openSettings('appearance')
+        },
+        {
           key: 'action:settings', icon: 'settings', title: 'Open Settings',
           detail: 'Connection, Arena, memory and application options', keywords: 'preferences options configuration',
           run: () => openSettings()
@@ -10718,6 +10956,15 @@ You can start with a more structured option: one script, short captions, and a c
           }
         );
       }
+      THEME_CATALOG.forEach((t) => {
+        actions.push({
+          key: `action:theme-${t.id}`, icon: 'palette',
+          title: `Theme: ${t.name}${t.kind ? ` (${t.kind})` : ''}`,
+          detail: state.appearance.theme === t.id ? 'Active theme' : t.tagline,
+          keywords: `theme color appearance ${t.id} ${t.name} ${t.kind}`,
+          run: () => { void saveAppearance({ theme: t.id }); toast(`Theme switched to ${t.name}.`, 'info', 'Appearance'); }
+        });
+      });
       return actions;
     };
 
@@ -11748,38 +11995,45 @@ You can start with a more structured option: one script, short captions, and a c
       ? 'google' : 'arena';
     const settingsTabDefs = (track) => (track === 'google'
       ? [
-        { id: 'connection', label: 'Account', icon: 'user' },
-        { id: 'workspace', label: 'Folder', icon: 'folder' },
-        { id: 'usage', label: 'Usage', icon: 'chart' },
-        { id: 'gateway', label: 'Superviser', icon: 'spark' },
-        { id: 'cache', label: 'Cache', icon: 'trash' },
-        { id: 'about', label: 'About', icon: 'info' }
+        { id: 'connection', label: 'Account', icon: 'user', group: 'Personal' },
+        { id: 'appearance', label: 'Appearance', icon: 'palette', group: 'Personal', appWide: true },
+        { id: 'workspace', label: 'Folder', icon: 'folder', group: 'Workspace & AI' },
+        { id: 'usage', label: 'Usage', icon: 'chart', group: 'System' },
+        { id: 'gateway', label: 'Superviser', icon: 'spark', group: 'System' },
+        { id: 'cache', label: 'Cache', icon: 'trash', group: 'System', appWide: true },
+        { id: 'about', label: 'About', icon: 'info', group: 'System', appWide: true }
       ]
       : [
-        { id: 'connection', label: 'Account', icon: 'user' },
-        { id: 'providers', label: 'Providers', icon: 'spark' },
-        { id: 'permissions', label: 'Permissions', icon: 'shield' },
-        { id: 'workspace', label: 'Folder', icon: 'folder' },
-        { id: 'memory', label: 'Memory', icon: 'layers' },
-        { id: 'skills', label: 'Skills', icon: 'code' },
-        { id: 'automations', label: 'Automations', icon: 'clock' },
-        { id: 'usage', label: 'Usage', icon: 'chart' },
-        { id: 'gateway', label: 'Gateway', icon: 'globe' },
-        { id: 'components', label: 'Components', icon: 'package' },
-        { id: 'cache', label: 'Cache', icon: 'trash' },
-        { id: 'about', label: 'About', icon: 'info' }
+        { id: 'connection', label: 'Account', icon: 'user', group: 'Personal' },
+        { id: 'appearance', label: 'Appearance', icon: 'palette', group: 'Personal', appWide: true },
+        { id: 'providers', label: 'Providers', icon: 'spark', group: 'Personal' },
+        { id: 'permissions', label: 'Permissions', icon: 'shield', group: 'Workspace & AI' },
+        { id: 'workspace', label: 'Folder', icon: 'folder', group: 'Workspace & AI' },
+        { id: 'memory', label: 'Memory', icon: 'layers', group: 'Workspace & AI' },
+        { id: 'skills', label: 'Skills', icon: 'code', group: 'Workspace & AI' },
+        { id: 'automations', label: 'Automations', icon: 'clock', group: 'Workspace & AI' },
+        { id: 'usage', label: 'Usage', icon: 'chart', group: 'System' },
+        { id: 'gateway', label: 'Gateway', icon: 'globe', group: 'System' },
+        { id: 'components', label: 'Components', icon: 'package', group: 'System' },
+        { id: 'cache', label: 'Cache', icon: 'trash', group: 'System', appWide: true },
+        { id: 'about', label: 'About', icon: 'info', group: 'System', appWide: true }
       ]);
-    // Google AI mode has no arena.ai models, no memory of its own and no
-    // automation queue — its sections are the ones it actually has, instead of
-    // arena.ai's list with arena.ai's words left inside.
+    const APP_WIDE_SETTINGS_TABS = new Set(['appearance', 'cache', 'about']);
+    const scopeNoteText = (track, tabId) => {
+      if (APP_WIDE_SETTINGS_TABS.has(tabId)) {
+        return 'Applies across the whole app (all workspaces and modes).';
+      }
+      return track === 'google'
+        ? 'Google AI mode — its own values in every mode section.'
+        : 'Arena — these values are used in Arena mode only.';
+    };
     const tabDefs = settingsTabDefs(state.settingsTrack);
     let currentTab = tabDefs.some((tab) => tab.id === initialTab) ? initialTab : 'connection';
     state.settingsTab = currentTab;
     const hydrated = {};
     const tabsBar = el('div', { class: 'settings-tabs', role: 'tablist', 'aria-label': 'Settings sections', 'aria-orientation': 'vertical' });
     const panel = el('div', { class: 'settings-panels', role: 'tabpanel', id: 'settings-panel' });
-    // Arena / Google AI mode switch, right above the sections.  Both modes
-    // show the same sections; each keeps its own values.
+    // Arena / Google AI mode switch, right above the sections.
     const scopeSwitch = el('div', { class: 'settings-scope', role: 'group', 'aria-label': 'Settings mode' });
     const scopeButtons = {};
     [['arena', 'Arena'], ['google', 'Google AI mode']].forEach(([id, label]) => {
@@ -11791,9 +12045,7 @@ You can start with a more structured option: one script, short captions, and a c
       scopeButtons[id] = button;
       scopeSwitch.appendChild(button);
     });
-    const scopeNote = el('p', { class: 'settings-scope-note', text: state.settingsTrack === 'google'
-      ? 'Google AI mode — its own values in every section.'
-      : 'Arena — these values are used in Arena mode only.' });
+    const scopeNote = el('p', { class: 'settings-scope-note', text: scopeNoteText(state.settingsTrack, currentTab) });
     const tabsColumn = el('div', { class: 'settings-tabs-column' }, scopeSwitch, scopeNote, tabsBar);
     const layout = el('div', { class: 'settings-layout' }, tabsColumn, panel);
     const tabButtons = {};
@@ -11801,7 +12053,12 @@ You can start with a more structured option: one script, short captions, and a c
     function buildTabs() {
       clear(tabsBar);
       Object.keys(tabButtons).forEach((key) => delete tabButtons[key]);
+      let lastGroup = null;
       tabDefs.forEach((tab) => {
+        if (tab.group && tab.group !== lastGroup) {
+          lastGroup = tab.group;
+          tabsBar.appendChild(el('div', { class: 'settings-group-label', role: 'presentation', text: tab.group }));
+        }
         const button = el('button', {
           class: 'settings-tab',
           type: 'button', role: 'tab', id: `settings-tab-${tab.id}`,
@@ -13080,9 +13337,9 @@ You can start with a more structured option: one script, short captions, and a c
       state.settingsTrack = next;
       Object.entries(scopeButtons).forEach(([id, button]) =>
         button.setAttribute('aria-pressed', String(id === next)));
-      scopeNote.textContent = next === 'google'
-        ? 'Google AI mode: your Google account, cookies, history and answers.'
-        : 'Arena: your arena.ai account, models, permissions and workspace.';
+      scopeNote.textContent = scopeNoteText(next, currentTab);
+      const modalNode = panel.closest('.modal');
+      if (modalNode) modalNode.classList.toggle('modal-settings-google', next === 'google');
       // Each mode has its own sections, so the list is rebuilt rather than
       // relabelled: Arena sections do not belong in a Google settings window.
       const nextDefs = settingsTabDefs(next);
@@ -13169,10 +13426,241 @@ You can start with a more structured option: one script, short captions, and a c
       return wrap;
     }
 
+    function renderAppearancePanel() {
+      const a = state.appearance;
+      const effectiveTheme = resolveEffectiveTheme(a.theme);
+      const isLight = LIGHT_THEME_IDS.has(effectiveTheme);
+      const activeThemeMeta = THEME_CATALOG.find((t) => t.id === a.theme) || THEME_CATALOG[1];
+      const activeAccentMeta = ACCENT_CATALOG.find((c) => c.id === a.accent) || ACCENT_CATALOG[0];
+
+      const wrap = el('div', { class: 'appearance-panel' });
+
+      // 1. Live miniature preview banner
+      const preview = el('div', { class: 'appearance-preview', 'aria-label': 'Live theme preview' },
+        el('div', { class: 'appearance-preview-bar' },
+          el('span', { class: 'appearance-preview-dots', 'aria-hidden': 'true' },
+            el('span'), el('span'), el('span')),
+          el('span', { text: `${activeThemeMeta.name}${a.theme === 'system' ? ` (${effectiveTheme === 'paper' ? 'Light' : 'Dark'})` : ''} · ${activeAccentMeta.label} accent` })
+        ),
+        el('div', { class: 'appearance-preview-user', text: 'Summarize the changes in this branch.' }),
+        el('div', { class: 'appearance-preview-ai' },
+          el('span', null,
+            document.createTextNode('Updated '),
+            el('code', { text: 'style.css' }),
+            document.createTextNode(' tokens and wired live theme sync across chat, workspace, and terminal panes.')
+          )
+        ),
+        el('div', { class: 'appearance-preview-foot' },
+          el('span', { class: 'setting-desc', style: { margin: '0' }, text: 'Changes apply immediately across the entire app.' }),
+          el('span', { class: 'appearance-preview-pill', text: 'Primary action' })
+        )
+      );
+      wrap.appendChild(preview);
+
+      // 2. Theme gallery (visual swatch cards)
+      const themeSection = el('section', { class: 'appearance-section' },
+        el('div', { class: 'appearance-section-head' },
+          el('h3', { text: 'Theme' }),
+          el('span', { text: activeThemeMeta.tagline })
+        )
+      );
+      const themeGrid = el('div', { class: 'theme-grid', role: 'radiogroup', 'aria-label': 'Color theme' });
+      THEME_CATALOG.forEach((t) => {
+        const selected = a.theme === t.id;
+        let swatch;
+        if (t.system) {
+          swatch = el('div', { class: 'theme-swatch is-system', 'aria-hidden': 'true' },
+            el('div', { class: 'theme-swatch-split', style: { background: t.preview.bg } },
+              el('span', { class: 'theme-swatch-line', style: { background: t.preview.text } }),
+              el('span', { class: 'theme-swatch-line is-accent', style: { background: t.preview.accent } })
+            ),
+            el('div', { class: 'theme-swatch-split', style: { background: t.previewLight.bg } },
+              el('span', { class: 'theme-swatch-line', style: { background: t.previewLight.text } }),
+              el('span', { class: 'theme-swatch-line is-accent', style: { background: t.previewLight.accent } })
+            )
+          );
+        } else {
+          swatch = el('div', {
+            class: 'theme-swatch',
+            'aria-hidden': 'true',
+            style: {
+              '--prev-bg': t.preview.bg,
+              '--prev-sidebar': t.preview.sidebar,
+              '--prev-surface': t.preview.surface,
+              '--prev-text': t.preview.text,
+              '--prev-muted': t.preview.muted,
+              '--prev-accent': t.preview.accent,
+              '--prev-line': t.preview.line
+            }
+          },
+            el('div', { class: 'theme-swatch-side' },
+              el('span', { class: 'theme-swatch-bar' }),
+              el('span', { class: 'theme-swatch-bar is-short' }),
+              el('span', { class: 'theme-swatch-bar' })
+            ),
+            el('div', { class: 'theme-swatch-main' },
+              el('span', { class: 'theme-swatch-bubble' }),
+              el('div', { class: 'theme-swatch-lines' },
+                el('span', { class: 'theme-swatch-line' }),
+                el('span', { class: 'theme-swatch-line is-accent' })
+              )
+            )
+          );
+        }
+        const card = el('button', {
+          type: 'button',
+          class: 'theme-card',
+          role: 'radio',
+          'data-appearance-key': `theme:${t.id}`,
+          'aria-checked': String(selected),
+          title: `${t.name} — ${t.tagline}`,
+          onclick: () => { void saveAppearance({ theme: t.id }); }
+        },
+          swatch,
+          el('span', { class: 'theme-card-check', 'aria-hidden': 'true' }, iconEl('check')),
+          el('div', { class: 'theme-card-meta' },
+            el('span', { class: 'theme-card-name', text: t.name }),
+            el('span', { class: 'theme-card-kind', text: t.kind })
+          )
+        );
+        themeGrid.appendChild(card);
+      });
+      themeSection.appendChild(themeGrid);
+      wrap.appendChild(themeSection);
+
+      // 3. Accent color swatches
+      const accentSection = el('section', { class: 'appearance-section' },
+        el('div', { class: 'appearance-section-head' },
+          el('h3', { text: 'Accent color' }),
+          el('span', { text: 'Highlights active tabs, switches, focus rings, and primary buttons' })
+        )
+      );
+      const swatchRow = el('div', { class: 'accent-swatches', role: 'radiogroup', 'aria-label': 'Accent color' });
+      ACCENT_CATALOG.forEach((acc) => {
+        const selected = a.accent === acc.id;
+        const dotColor = acc.id === 'default'
+          ? (THEME_CATALOG.find((t) => t.id === effectiveTheme)?.preview?.accent || (isLight ? acc.light : acc.dark))
+          : (isLight ? acc.light : acc.dark);
+        swatchRow.appendChild(el('button', {
+          type: 'button',
+          class: 'accent-swatch',
+          role: 'radio',
+          'data-appearance-key': `accent:${acc.id}`,
+          'aria-checked': String(selected),
+          onclick: () => { void saveAppearance({ accent: acc.id }); }
+        },
+          el('span', { class: 'accent-swatch-dot', style: { '--swatch-color': dotColor }, 'aria-hidden': 'true' }),
+          el('span', { text: acc.label })
+        ));
+      });
+      accentSection.appendChild(swatchRow);
+      wrap.appendChild(accentSection);
+
+      // 4. Typography & Reading Comfort (2x2 segmented controls)
+      const makeSegmented = (label, key, options) => {
+        const group = el('div', { class: 'seg-group', role: 'radiogroup', 'aria-label': label });
+        options.forEach(([value, text]) => {
+          group.appendChild(el('button', {
+            type: 'button',
+            class: 'seg-btn',
+            role: 'radio',
+            'data-appearance-key': `${key}:${value}`,
+            'aria-checked': String(a[key] === value),
+            onclick: () => { void saveAppearance({ [key]: value }); },
+            text
+          }));
+        });
+        return el('div', { class: 'appearance-control' },
+          el('span', { class: 'appearance-control-label', text: label }),
+          group
+        );
+      };
+
+      const typoSection = el('section', { class: 'appearance-section' },
+        el('div', { class: 'appearance-section-head' },
+          el('h3', { text: 'Typography & layout' }),
+          el('span', { text: 'Tune reading comfort without changing window layout' })
+        ),
+        el('div', { class: 'appearance-controls-grid' },
+          makeSegmented('Text size', 'font_size', [
+            ['compact', '13px'],
+            ['default', '14px'],
+            ['comfortable', '15px'],
+            ['large', '16px']
+          ]),
+          makeSegmented('Message font', 'font_family', [
+            ['sans', 'System Sans'],
+            ['serif', 'Editorial Serif'],
+            ['mono', 'Monospace']
+          ]),
+          makeSegmented('Chat width', 'chat_width', [
+            ['focused', 'Focused'],
+            ['standard', 'Standard'],
+            ['wide', 'Wide'],
+            ['full', 'Full']
+          ]),
+          makeSegmented('Density', 'density', [
+            ['compact', 'Compact'],
+            ['comfortable', 'Comfortable'],
+            ['spacious', 'Spacious']
+          ])
+        )
+      );
+      wrap.appendChild(typoSection);
+
+      // 5. Surface & Motion Toggles
+      const makeToggle = (label, key) => {
+        const input = el('input', {
+          type: 'checkbox',
+          class: 'switch-input',
+          'data-appearance-key': `toggle:${key}`,
+          checked: Boolean(a[key]),
+          'aria-label': label
+        });
+        input.addEventListener('change', () => {
+          void saveAppearance({ [key]: input.checked });
+        });
+        return el('label', { class: 'setting-toggle-row' },
+          el('span', { text: label }),
+          el('span', { class: 'switch' }, input, el('span', { class: 'switch-track', 'aria-hidden': 'true' }))
+        );
+      };
+
+      const surfaceSection = el('section', { class: 'appearance-section' },
+        el('div', { class: 'appearance-section-head' },
+          el('h3', { text: 'Surfaces & motion' })
+        ),
+        el('div', { class: 'appearance-toggles' },
+          makeToggle('Subtle ambient canvas glow', 'bg_glow'),
+          makeToggle('Wrap long lines in code blocks', 'code_wrap'),
+          makeToggle('Reduce motion and animations', 'reduce_motion'),
+          makeToggle('Match integrated terminal palette to active theme', 'theme_sync_terminal'),
+          makeToggle('Pure black OLED canvas in Google AI mode (dark themes)', 'google_oled_black')
+        )
+      );
+      wrap.appendChild(surfaceSection);
+
+      // 6. Reset footer
+      const isDefault = Object.keys(APPEARANCE_DEFAULTS).every((k) => a[k] === APPEARANCE_DEFAULTS[k]);
+      wrap.appendChild(el('div', { class: 'appearance-footer' },
+        el('span', { class: 'setting-desc', style: { margin: '0' }, text: 'Tip: press Ctrl+K and type "Theme:" to switch themes from anywhere.' }),
+        el('button', {
+          type: 'button',
+          class: 'button button-small button-quiet',
+          disabled: isDefault,
+          onclick: () => { void resetAppearance(); },
+          text: 'Reset to defaults'
+        })
+      ));
+
+      return wrap;
+    }
+
     function contentFor(tab) {
       if (tab === 'connection') {
         return state.settingsTrack === 'google' ? renderGoogleAccountPanel() : renderConnectionPanel();
       }
+      if (tab === 'appearance') return renderAppearancePanel();
       if (tab === 'providers') return renderProvidersPanel();
       if (tab === 'permissions') return renderPermissionsPanel();
       if (tab === 'workspace') return renderWorkspacePanel();
@@ -13231,10 +13719,24 @@ You can start with a more structured option: one script, short captions, and a c
 
     function refreshPanel() {
       if (!panel.isConnected) return;
+      const prevScroll = panel.scrollTop;
+      const activeKey = panel.contains(document.activeElement)
+        ? document.activeElement?.getAttribute?.('data-appearance-key')
+        : null;
       clear(panel);
       panel.id = 'settings-panel';
       panel.setAttribute('aria-labelledby', `settings-tab-${currentTab}`);
+      scopeNote.textContent = scopeNoteText(state.settingsTrack, currentTab);
       panel.appendChild(contentFor(currentTab));
+      if (currentTab === 'appearance') {
+        panel.scrollTop = prevScroll;
+        if (activeKey) {
+          const restored = panel.querySelector(`[data-appearance-key="${CSS.escape ? CSS.escape(activeKey) : activeKey}"]`);
+          if (restored) {
+            try { restored.focus({ preventScroll: true }); } catch { restored.focus(); }
+          }
+        }
+      }
       tabDefs.forEach((tab) => {
         const button = tabButtons[tab.id];
         const selected = tab.id === currentTab;
@@ -13683,6 +14185,7 @@ You can start with a more structured option: one script, short captions, and a c
   }
 
   function restoreLayoutFromCache() {
+    restoreAppearanceFromCache();
     try {
       const saved = JSON.parse(localStorage.getItem('arenaDesktop.layout.v1') || 'null');
       if (saved && typeof saved === 'object') state.layout = { ...state.layout, ...saved };
@@ -13701,6 +14204,7 @@ You can start with a more structured option: one script, short captions, and a c
   }
 
   async function loadLayoutSettings() {
+    const startEpoch = appearanceEpoch;
     try {
       const payload = await API.getSettings();
       if (payload && typeof payload === 'object') {
@@ -13709,6 +14213,14 @@ You can start with a more structured option: one script, short captions, and a c
         // toggle changed (or the About tab hydrated), so in a fresh app run
         // the gateway silently never auto-started even with both opt-ins on.
         state.appSettings = payload;
+        const srvAppearance = {};
+        Object.keys(APPEARANCE_DEFAULTS).forEach((k) => {
+          if (k in payload) srvAppearance[k] = payload[k];
+        });
+        if (Object.keys(srvAppearance).length && startEpoch === appearanceEpoch) {
+          applyAppearance({ ...state.appearance, ...srvAppearance });
+          if (state.settingsTab === 'appearance') state.settingsRerender?.();
+        }
       }
       const layout = payload?.settings?.layout || payload?.layout;
       if (layout && typeof layout === 'object') {
@@ -15746,13 +16258,76 @@ function _b64ToBytes(b64) {
   return out;
 }
 
+function _terminalFontSize() {
+  const map = { compact: 12, default: 13, comfortable: 14, large: 15 };
+  return map[state.appearance?.font_size] || 13;
+}
+
 function _terminalTheme() {
+  if (state.appearance?.theme_sync_terminal === false) {
+    return {
+      background: '#111315',
+      foreground: '#e5e7eb',
+      cursor: '#a78bfa',
+      cursorAccent: '#111315',
+      selectionBackground: 'rgba(139, 92, 246, 0.35)',
+      black: '#1e2024',
+      red: '#f87171',
+      green: '#4ade80',
+      yellow: '#facc15',
+      blue: '#60a5fa',
+      magenta: '#c084fc',
+      cyan: '#22d3ee',
+      white: '#e5e7eb',
+      brightBlack: '#6b7280',
+      brightRed: '#fca5a5',
+      brightGreen: '#86efac',
+      brightYellow: '#fde047',
+      brightBlue: '#93c5fd',
+      brightMagenta: '#d8b4fe',
+      brightCyan: '#67e8f9',
+      brightWhite: '#ffffff',
+    };
+  }
+  const effective = resolveEffectiveTheme();
+  const isLight = LIGHT_THEME_IDS.has(effective);
+  const cs = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+  const readVar = (name, fallback) => (cs?.getPropertyValue(name)?.trim() || fallback);
+  const bg = readVar('--surface-code', isLight ? '#f1efe9' : '#1d1d1b');
+  const fg = readVar('--text', isLight ? '#1f1e1b' : '#f5f4f0');
+  const cursor = readVar('--accent', isLight ? '#22211d' : '#f2efe9');
+  const cursorAccent = readVar('--accent-contrast', isLight ? '#ffffff' : '#1d1d1b');
+  if (isLight) {
+    return {
+      background: bg,
+      foreground: fg,
+      cursor,
+      cursorAccent,
+      selectionBackground: 'rgba(37, 99, 235, 0.22)',
+      black: '#1f2937',
+      red: '#c22e2a',
+      green: '#16794b',
+      yellow: '#9a5b07',
+      blue: '#1d5fc4',
+      magenta: '#7c3aed',
+      cyan: '#0f766e',
+      white: '#6b7280',
+      brightBlack: '#4b5563',
+      brightRed: '#dc2626',
+      brightGreen: '#15803d',
+      brightYellow: '#b45309',
+      brightBlue: '#2563eb',
+      brightMagenta: '#9333ea',
+      brightCyan: '#0d9488',
+      brightWhite: '#111827',
+    };
+  }
   return {
-    background: '#111315',
-    foreground: '#e5e7eb',
-    cursor: '#a78bfa',
-    cursorAccent: '#111315',
-    selectionBackground: 'rgba(139, 92, 246, 0.35)',
+    background: bg,
+    foreground: fg,
+    cursor,
+    cursorAccent,
+    selectionBackground: 'rgba(139, 92, 246, 0.32)',
     black: '#1e2024',
     red: '#f87171',
     green: '#4ade80',
@@ -15770,6 +16345,34 @@ function _terminalTheme() {
     brightCyan: '#67e8f9',
     brightWhite: '#ffffff',
   };
+}
+
+function syncTerminalAppearance() {
+  const theme = _terminalTheme();
+  try {
+    document.documentElement.style.setProperty('--terminal-bg', theme.background);
+  } catch { /* ignore */ }
+  let tabs;
+  let isOpen = false;
+  try {
+    tabs = terminalState?.tabs;
+    isOpen = Boolean(terminalState?.open);
+  } catch {
+    return;
+  }
+  if (!tabs) return;
+  const fontSize = _terminalFontSize();
+  for (const tab of tabs.values()) {
+    try {
+      if (tab.term?.options) {
+        tab.term.options.theme = theme;
+        tab.term.options.fontSize = fontSize;
+      }
+    } catch { /* ignore detached terminal */ }
+  }
+  if (isOpen && typeof fitActiveTerminal === 'function') {
+    fitActiveTerminal();
+  }
 }
 
 function renderTerminalTabs() {
@@ -15934,7 +16537,7 @@ function _mountTerminalSession(sess, { activate = true } = {}) {
 
   const term = new TermCtor({
     fontFamily: '"JetBrains Mono", "Fira Code", "Cascadia Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
-    fontSize: 13,
+    fontSize: _terminalFontSize(),
     lineHeight: 1.25,
     cursorBlink: true,
     scrollback: 5000,

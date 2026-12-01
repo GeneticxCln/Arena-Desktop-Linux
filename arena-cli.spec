@@ -48,6 +48,7 @@ hiddenimports = [
     'arena.gateway',
     'arena.skills',
     'arena.terminal',
+    'arena.themes',
     'arena.providers',
     'arena.providers.base',
     'arena.providers.web_engine',
